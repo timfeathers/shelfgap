@@ -763,10 +763,21 @@ function showMatches() {
     h("span", { className: "num pos-n" }, r.n),
     r.key ? poster(r.key) : wantedCover(r),
     h("div", { className: "what" }, opener(r.status === "owned" ? r.key : "n" + r.n, [r.title, r.year && `(${r.year})`].filter(Boolean).join(" ")),
-      h("div", { className: "s" }, r.status === "check" ? "Your closest match:" : TICK[r.status])),
+      h("div", { className: "s" }, r.status === "check" ? "Is this the one you have?" : r.said ? "In your library, as you confirmed" : TICK[r.status])),
     r.status === "check" && h("select", { className: "which", "aria-label": `Match for ${r.title}`, "data-f": "w" + r.n, onchange: (e) => { r.key = +e.target.value; r.use = true; rows.paint(); sync(); } },
-      ...r.keys.map((k) => { const i = S.byKey.get(k); return h("option", { value: k, selected: k === r.key }, i ? `${i.title} (${i.year || "?"})${i.type === "show" ? ", TV" : ""}${S.sections.length > 2 ? `, ${S.sections.find((s) => s.id === i.section)?.title}` : ""}` : "Unknown"); })));
-  const rows = new Rows((r) => (r.status === "owned" ? draw(r) : wanted({ ...r, maybe: r.key }, draw(r))));
+      ...r.keys.map((k) => { const i = S.byKey.get(k); return h("option", { value: k, selected: k === r.key }, i ? `${i.title} (${i.year || "?"})${i.type === "show" ? ", TV" : ""}${S.sections.length > 2 ? `, ${S.sections.find((s) => s.id === i.section)?.title}` : ""}` : "Unknown"); })),
+    r.status === "check" && h("button", { "data-f": "y" + r.n, onclick: () => decide([r], true) }, "Yes"),
+    r.status === "check" && h("button", { "data-f": "x" + r.n, title: "I don't have this one", onclick: () => decide([r], false) }, "No"));
+  /** Settle suggested matches: yes makes them yours, no makes them missing. */
+  const decide = (list, yes) => {
+    const before = list.map((r) => ({ ...r })), at = rows.at;
+    for (const r of list) Object.assign(r, yes ? { status: "owned", said: true, use: true } : { status: "missing", refused: r.keys, keys: [], key: null, use: false });
+    const show = () => { if (S.imported === im && S.view.name === "import") { showMatches(); } };
+    if (im.show === "check" && !count("check")) im.show = "all";
+    const same = im.show; show(); if (same === im.show && S.importRows) S.importRows.at = at;
+    toast(yes ? (list.length === 1 ? `${S.byKey.get(list[0].key)?.title || list[0].title} it is.` : `Confirmed ${plural(list.length, "match", "matches")}.`) : `${list[0].title} counts as missing.`, "Undo", () => { list.forEach((r, n) => { delete r.said; delete r.refused; Object.assign(r, before[n]); }); show(); });
+  };
+  const rows = new Rows((r) => (r.status === "owned" ? draw(r) : wanted({ ...r, maybe: r.key }, draw(r))), { foot: count("check") ? 78 : 38 });
   // The lines that didn't look like titles. Any of them can still be put in, at its own place.
   const useLine = (x) => attempt(async () => {
     const { entries } = await api("/api/import", "POST", { text: x.text, plain: true });
@@ -806,7 +817,7 @@ function showMatches() {
       else { r = await api("/api/lists", "POST", { ...t, title: name.value, items: keys, keep_order: true }); list = { ...t, key: r.key, title: name.value.trim() }; }
       // Remember the whole source, so what's missing now can be added when it turns up.
       await api(`/api/saved/${list.kind}/${list.key}`, "POST", { source: im.source, rows: im.rows.map(({ title, year, imdb, tmdb, kind, original, ...x }) => ({ title, year, imdb, tmdb, kind, original,
-        got: x.use ? copy(x, t) || null : null, skip: !x.use && x.status === "owned", no: !x.use && x.status === "check" ? x.keys : [] })) });
+        got: x.use ? copy(x, t) || null : null, skip: !x.use && x.status === "owned", no: x.refused || (!x.use && x.status === "check" ? x.keys : []) })) });
       S.imported = null; await loadLists(); await openList(list);
       const left = savedFor(list), more = left && left.total > left.have ? ` The ${plural(left.total - left.have, "missing title is", "missing titles are")} saved with it.` : "";
       toast((t.key ? report(list, r) : `Created ${list.title} with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}.`) + more);
@@ -814,11 +825,12 @@ function showMatches() {
     done(); saving = false;
     sync();
   }
-  const missing = im.rows.filter((r) => r.status === "missing");
+  const missing = im.rows.filter((r) => r.status === "missing"), unsure = im.rows.filter((r) => r.status === "check");
+  S.importRows = rows;
   $("main").replaceChildren(h("div", { className: "bar" }, h("h1", { className: "grow" }, `You have ${(count("owned")).toLocaleString()} of ${im.rows.length.toLocaleString()}`),
     missing.length > 0 && h("button", { onclick: () => download("missing.txt", missing.map((r) => [r.title, r.year && `(${r.year})`, r.imdb].filter(Boolean).join(" ")).join("\n") + "\n") }, "Save missing titles"),
     h("button", { onclick: () => { S.imported = null; showImport(); } }, "Start over")),
-  h("div", { className: "bar" }, tabs, view), leftBar, rows.el, leftRows.el, h("div", { className: "bar picked" }, to, name, note, h("span", { className: "grow" }), go));
+  h("div", { className: "bar" }, tabs, unsure.length > 0 && h("button", { className: "primary", title: "Uses the match shown beside each title", onclick: () => decide(unsure, true) }, unsure.length === 1 ? "Yes to the one to check" : `Yes to all ${unsure.length.toLocaleString()} to check`), view), leftBar, rows.el, leftRows.el, h("div", { className: "bar picked" }, to, name, note, h("span", { className: "grow" }), go));
   drawTabs(); filter(); sync();
 }
 function download(name, text) {

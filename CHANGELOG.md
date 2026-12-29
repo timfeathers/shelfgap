@@ -3,6 +3,7 @@
 ## 1.1.0
 
 - **Import:** paste a whole web page or article. Shelfgap finds the titles between the scores, plots and names, and shows what it left out.
+- **Please check:** say yes or no to each suggested match, or yes to all of them at once.
 - **Waiting:** a message and a waiting cursor show what Shelfgap is doing whenever an action takes more than a moment. Pressing a button twice no longer makes two lists.
 - **Speed:** Shelfgap now gets the lists of people ahead of time, and keeps them when you change a list, so people pages open faster. Collections in a set order take fewer steps to make, and imports are matched faster.
 
