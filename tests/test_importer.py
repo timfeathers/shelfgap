@@ -63,7 +63,7 @@ def test_plain_text():
 
 def test_links():
     assert importer.link("https://www.themoviedb.org/list/28-my-list") == ("tmdb", 28)
-    assert importer.link("https://www.imdb.com/list/ls058691910/") == ("other", "imdb.com")
+    assert importer.link("https://www.imdb.com/list/ls058691910/") == ("page", "https://www.imdb.com/list/ls058691910/")
     assert importer.link("Heat (1995)") is None and importer.link("Face/Off") is None
 
 

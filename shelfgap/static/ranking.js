@@ -109,7 +109,7 @@ function howCounted(back) {
   const go = typeof back === "function" ? back : closeDialog;
   dialog(h("div", { className: "stack" }, h("h2", {}, "How the ranking is counted"),
     h("p", { style: "margin:0" }, "Think of every list as a jury member who hands out points. First place gets 100 points and each next place a little less: number 10 gets 87, number 50 gets 55 and number 100 gets 38. The points from all lists are added up."),
-    h("ul", {}, h("li", {}, "Only the place counts, not how long a list is. Number 10 is worth the same in a top 10 as in a top 500."), h("li", {}, "A list without an order gives all its titles the same: 72 points if it has up to 50 titles, and fewer if it is longer."),
+    h("ul", {}, h("li", {}, "Only the place counts, not how long a list is. Number 10 is worth the same in a top 10 as in a top 500."), h("li", {}, "A list without an order gives all its titles the same: 73 points if it has up to 50 titles, and fewer if it is longer."),
       h("li", {}, "With equal points, the title on more lists goes first, then the one with the highest place, then the better rated one."), h("li", {}, `“${LEAN.many}” makes places matter less, and “${LEAN.high}” makes them matter more. The numbers above are for “${LEAN.even}”.`)),
     h("div", { className: "buttons" }, h("button", { className: "primary", onclick: go }, typeof back === "function" ? "Back" : "Close"))));
 }

@@ -8,7 +8,8 @@ It uses Plex's own API and never opens Plex's database.
 
 It can also:
 
-- build lists from a file, a pasted top list or a TMDB list, and remember what you didn't have
+- build lists from a web address, pasted text, a file or a TMDB list, and remember what you didn't have
+- combine many top lists into one ranking
 - show missing episodes, movies missing from a series, and everything you want in one place
 - fill a playlist for you by mood, genre, length and rating
 - show how full and how healthy your drives are, and where space could be won back
@@ -83,10 +84,15 @@ data volume, so download one now and then and keep it somewhere else. They are n
 
 ## Importing a list
 
-Choose **Imported lists**, then paste titles, choose a CSV file (IMDb and Letterboxd exports both work), or paste a
-link to a public TMDB list. Shelfgap shows what you own, what needs a look and what's missing before it creates
-anything. It doesn't open IMDb links itself, because IMDb doesn't allow automated reading. TMDB links need a free
-TMDB key, which Shelfgap asks for once and keeps in its data volume.
+Choose **Imported lists**, then paste the address of the page a list is on, the titles themselves, or a link to a public
+TMDB list, or choose a CSV file (IMDb and Letterboxd exports both work). Shelfgap shows what you own, what needs a look
+and what's missing before it creates anything. TMDB links need a free TMDB key, which Shelfgap asks for once and keeps
+in its data volume.
+
+You can paste many addresses, one on each line. Shelfgap reads each page and shows a result for it. Then you put them all
+in one list, or keep each as a source for the combined ranking. It follows a site's robots.txt and says who it is, so some
+sites, such as IMDb, refuse. Copy and paste the list from those. Pages that only build their list in a browser need
+that too. Shelfgap only reads pages from the public internet, never from your own network.
 
 You can paste a whole web page. Shelfgap looks for what repeats, such as a rank above each title or a year below it, and
 uses your library to tell titles from scores, plots and names. **Left out** shows the other lines, and any of them can be
@@ -96,6 +102,19 @@ Shelfgap remembers the whole list you imported. Open the playlist or collection 
 you don't have yet. When a missing title turns up in Plex, Shelfgap offers to add it at its place in the original order.
 A list you imported before this feature existed can be imported again: choose "Add to" and the list's name, and only
 the missing titles are new.
+
+### Sources and the combined ranking
+
+**Sources** keeps every list you imported as it was published, with its name, link and date. **Combined ranking** makes one
+ranking from all of them, or from the ones you tick. Think of each list as a jury member: first place gets 100 points,
+number 10 gets 87, number 50 gets 55 and number 100 gets 38, and the points are added up. How long a list is doesn't
+change that. A list without an order gives all its titles the same, 73 points or fewer. Equal points are settled by the
+number of lists, then the best place, then the rating. You can also favor being on many lists, or high places.
+
+**Why?** shows where a title's points come from, **On one list only** shows what a single list loves and no other mentions,
+and **Make a list** turns the top of the ranking into a playlist or collection.
+
+### Following a TMDB list
 
 A list imported from a TMDB link is read again once a day, or when you press **Check TMDB now** on
 the list. New titles go to **Still missing**, or are offered to add if you have them, and **What changed on TMDB** shows the
@@ -142,7 +161,7 @@ them crash. Shelfgap then shows the file system errors that Linux has seen.
 ## What Shelfgap sends out
 
 There are no accounts, ads or usage statistics. Shelfgap talks to your Plex server, to plex.tv when you sign in, to TVmaze
-for the episode guide, and to TMDB once you give it a key. The sections above say what each of them gets.
+for the episode guide, to TMDB once you give it a key, and to the sites whose addresses you import. The sections above say what each of them gets.
 
 ## Working on Shelfgap
 

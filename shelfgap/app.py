@@ -619,10 +619,10 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if data.get("tmdb_key"):
             store.set("tmdb_key", str(data["tmdb_key"]).strip())
         where = importer.link(text)
-        if where and where[0] == "other":
-            raise ValueError(f"Shelfgap can't read {where[1]} from a link. Open the page, select and copy the list, "
-                             "and paste it here, or choose a CSV file that the site exported.")
-        if where:
+        page = {}
+        if where and where[0] == "page":
+            text, name, entries, left, page = importer.page(where[1], items)
+        elif where:
             try:
                 name, entries = importer.tmdb_list(where[1], store.get("tmdb_key"))
             except importer.NeedKey:
@@ -631,8 +631,9 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             entries, left = importer.read(text, items, bool(data.get("plain")))
             name = listing.heading(left, min((e.get("line") or 0 for e in entries), default=0))
         if not entries:
-            raise ValueError("No titles found in that. Paste the list itself, or choose a CSV file.")
-        return jsonify(name=name, source=where and where[1], ranked=sum(bool(e.get("rank")) for e in entries) >= 0.8 * len(entries), entries=importer.match(entries, items), left=left)
+            raise ValueError("Shelfgap found no titles on that page. Some pages only show their list in a browser: open it, copy the list and paste it here." if page
+                             else "No titles found in that. Paste the list itself, or choose a CSV file.")
+        return jsonify(name=name, source=where[1] if where and where[0] == "tmdb" else None, text=text, **page, ranked=sum(bool(e.get("rank")) for e in entries) >= 0.8 * len(entries), entries=importer.match(entries, items), left=left)
 
     # --- what imported lists still need -------------------------------------
 

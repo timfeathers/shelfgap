@@ -1,5 +1,12 @@
 # Changes
 
+## 1.2.0
+
+- **Import from an address:** paste the address of the page a list is on, or many addresses at once. Lists spread over several pages can be read to the end. If a site doesn't let programs read it, you can still paste its list.
+- **Sources:** Shelfgap keeps the name, link and date of every list you import. A playlist or collection can have several, and its page shows them as credits.
+- **Descriptions:** give a list a description when you make it, or add one later, with its sources if you like. Plex shows it too.
+- **Combined ranking:** put any number of top lists together into one ranking, see why each title is where it is, and make a list from the top. **On one list only** shows the odd ones out.
+
 ## 1.1.0
 
 - **Import:** paste a whole web page or article. Shelfgap finds the titles between the scores, plots and names, and shows what it left out.

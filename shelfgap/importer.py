@@ -116,14 +116,38 @@ def _parse_csv(text):
 
 
 def link(text):
-    """What a pasted link points to: ("tmdb", id), ("other", host) or None."""
+    """What a pasted link points to: ("tmdb", id), ("page", address) or None."""
     text = text.strip()
-    if "\n" in text or not re.match(r"(?:https?://)?[\w.-]+\.\w+/\S+$", text):
+    if "\n" in text or not re.match(r"https?://\S+$|[\w.-]+\.\w+/\S+$", text, re.I):
         return None
     tmdb = re.search(r"themoviedb\.org/list/(\d+)", text)
     if tmdb:
         return "tmdb", int(tmdb[1])
-    return "other", re.sub(r"^(?:https?://)?(?:www\.|m\.)?", "", text).split("/")[0]
+    if IMDB_ID.search(text) and "/title/" in text:
+        return None  # one movie, not a list
+    return "page", text if "://" in text else "https://" + text
+
+
+def page(url, items):
+    """Reads the list on a web page. Returns (text, name, entries, left out, {link, next})."""
+    from . import listing, webpage
+    link, text, html = webpage.fetch(url)
+    if not html:
+        entries, left = read(text, items)
+        return text, listing.heading(left, min((e.get("line") or 0 for e in entries), default=0)), entries, left, {"link": link, "next": ""}
+    doc = webpage.Page(text)
+    entries, left = read(doc.text(), items)
+    if len(entries) < 5:  # some pages have nothing but posters, with the title as their description
+        other = webpage.Page(text, alt=True)
+        more = read(other.text(), items)
+        if len(more[0]) > max(len(entries), 4):
+            doc, (entries, left) = other, more
+    known = doc.known()
+    if len(known) >= 5 and len(known) >= len(entries) * .8 and (len(entries) < len(known) * .8 or all(e["year"] for e in known)):
+        entries, left = known, []
+    names = [n for n in doc.names() if listing.HEADING.search(n)]
+    name = (names or [listing.heading(left, min((e.get("line") or 0 for e in entries), default=0))] or [""])[0] or next(iter(doc.names()), "")
+    return doc.text(), name, entries, left, {"link": link, "next": doc.after(link)}
 
 
 def tmdb_get(path, key, **params):

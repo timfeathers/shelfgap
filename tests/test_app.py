@@ -236,7 +236,7 @@ def test_import_to_playlist_and_ranked_collection(c, lib):
     for extra in ({"kind": "playlist"}, {"kind": "collection", "section": lib["movie_section"], "keep_order": True}):
         r = c.make(title="t-import", items=keys, **extra)
         assert c.keys(extra["kind"], r["key"]) == keys
-    assert "copy the list" in c.call("POST", "/api/import", {"text": "https://www.imdb.com/list/ls058691910/"}, 400)["error"]
+    assert "private network" in c.call("POST", "/api/import", {"text": "http://192.168.1.1/list"}, 400)["error"]
     assert c.call("POST", "/api/import", {"text": "https://www.themoviedb.org/list/28"})["need_key"]
     c.call("POST", "/api/import", {"text": " \n"}, 400)
 
