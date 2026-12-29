@@ -63,6 +63,8 @@ function drawCleanup(d) {
 // --- credits -------------------------------------------------------------------
 // One of the logos TMDB approves, from its own site, so it is always theirs and never changed.
 const TMDB_LOGO = "https://www.themoviedb.org/assets/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg";
+// TVmaze lets anyone use its icon. JustWatch only speaks of its partners, and Plex asks for a license notice, so those two stay text.
+const TVMAZE_ICON = "https://static.tvmaze.com/images/favico/mstile-144x144.png";
 function showCredits() {
   S.view = { name: "credits" }; S.target = null; document.body.classList.remove("show-side"); drawSide();
   const link = (url, text) => h("a", { href: url, target: "_blank", rel: "noopener" }, text), card = (name, ...kids) => h("section", { className: "card" }, h("h2", {}, name), ...kids);
@@ -70,7 +72,7 @@ function showCredits() {
     h("div", { className: "scroll drive-page credits" }, h("p", {}, "Shelfgap uses information from these sources:"),
       card("TMDB", h("p", {}, h("a", { href: "https://www.themoviedb.org", target: "_blank", rel: "noopener" }, h("img", { src: TMDB_LOGO, alt: "TMDB", width: 130, referrerPolicy: "no-referrer", onerror: (e) => e.target.replaceWith("themoviedb.org") }))), h("p", {}, h("strong", {}, "This product uses the TMDB API but is not endorsed or certified by TMDB.")), h("p", { className: "soft" }, "Details and posters of titles you don't have, movie series, the movies of a person, and TMDB lists.")),
       card("JustWatch", h("p", {}, "Where titles can be streamed, rented or bought is data from ", link("https://www.justwatch.com", "JustWatch"), ", by way of TMDB.")),
-      card("TVmaze", h("p", {}, "Missing and upcoming episodes come from ", link("https://www.tvmaze.com", "TVmaze"), ", under the license ", link("https://creativecommons.org/licenses/by-sa/4.0/", "CC BY-SA 4.0"), ".")),
+      card("TVmaze", h("p", {}, h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noopener" }, h("img", { src: TVMAZE_ICON, alt: "TVmaze", width: 56, referrerPolicy: "no-referrer", onerror: (e) => e.target.replaceWith("tvmaze.com") }))), h("p", {}, "Missing and upcoming episodes come from ", link("https://www.tvmaze.com", "TVmaze"), ", under the license ", link("https://creativecommons.org/licenses/by-sa/4.0/", "CC BY-SA 4.0"), ".")),
       card("Plex", h("p", {}, "Everything about your own library comes from your Plex server. Shelfgap is not made by or connected to Plex."))));
 }
 
