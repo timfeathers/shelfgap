@@ -35,6 +35,15 @@ USUAL = {"before \t", "before |", "before ·", "before –", "before ,", "before
 WORDS = 14  # longer than this is a sentence, not a title
 
 
+HEADING = re.compile(r"\b(?:best|top|greatest|essential|favou?rites?|must[- ](?:see|watch)|ranked|of all time|movies|films|shows|series)\b", re.I)
+
+
+def heading(left, first):
+    """What the page calls its list: the first line above the titles that sounds like one."""
+    lines = [x["text"] for x in left if x["line"] < first and 2 <= len(x["text"].split()) <= WORDS and HEADING.search(x["text"])]
+    return next((t for t in lines if re.search(r"\d", t)), lines[0] if lines else "")
+
+
 class Library:
     def __init__(self, items):
         self.years = {}
@@ -113,6 +122,7 @@ class Text:
     def __init__(self, text, items):
         self.lib = Library(items)
         self.rows = []  # one per line that isn't empty
+        self.ranks, self.alone = {}, {}  # the rank that goes with a line, and the ranks with a line of their own
         gap = True
         lines = text.split("\n")
         for line in [part for line in lines for part in self._inline(line, sum(map(bool, lines)))]:
@@ -181,6 +191,7 @@ class Text:
             found = {i: m for i, r in enumerate(rows) if (m := pattern.match(r["text"]))}
             if _sequence([int(m[1]) for m in found.values()]) or n == 0 and len(found) >= 2 and len(found) >= len(rows) / 25:
                 out.append((1.1, {i: m[2] for i, m in found.items()}))
+                self.ranks = self.ranks or {i: int(m[1]) for i, m in found.items()}
         alone = [i for i, r in enumerate(rows[:-1]) if r["kind"] == "rank"]
         if _sequence([int(ALONE.match(rows[i]["text"])[1]) for i in alone]):
             after = {}
@@ -194,8 +205,9 @@ class Text:
                     fits = near[:1]
                 if fits:
                     after[i] = max(fits, key=lambda k: (rows[k]["hit"], -k))
-            after = {k: rows[k]["body"] for k in after.values()}
-            out.append((1.1, after))
+            self.ranks = self.ranks or {k: int(ALONE.match(rows[i]["text"])[1]) for i, k in after.items()}
+            self.alone = {i: int(ALONE.match(rows[i]["text"])[1]) for i in alone if i not in after.values()}
+            out.append((1.1, {k: rows[k]["body"] for k in after.values()}))
         short = [i for i, r in enumerate(rows) if r["kind"] == "short"]
         dated = [i for i in short if _dated(rows[i]["body"])]
         dates = {i for i, r in enumerate(rows) if r["kind"] == "year" or r["kind"] == "label" and RELEASE.match(r["text"]) and _years(r["text"])}
@@ -255,6 +267,8 @@ class Text:
                 if r["kind"] == "short" and r["hit"] == 2 and i not in chosen and not (i - 1 in chosen or i + 1 in chosen):
                     chosen[i] = r["body"]
         spots = sorted(chosen)
+        if self.alone and spots and spots[0] < min(self.alone):  # each rank stands below its title
+            self.ranks = {max(s for s in spots if s < i): n for i, n in self.alone.items()}
         first = next((i for i in spots if i and self.rows[i - 1]["kind"] == "year"), None)
         over = first == spots[0] if spots else False  # the year stands above the title
         # "Heat 1995" is only read as a title and a year if most lines look like that, or if the library agrees.
@@ -276,7 +290,7 @@ class Text:
                     f["title"] = max(learned, key=lambda p: wins[p[0]])[1]
                 elif sum(wins.values()) < 3:  # nothing to learn from, but a mark in nearly every line divides something
                     f["title"] = next((t for rule, t in parts if rule in USUAL and len(spots) >= 5 and seen[rule] >= 0.8 * len(spots)), f["title"])
-            out.append({**_entry(_tidy(f["title"]), f["year"], f["imdb"], None, f["kind"]), "line": i})
+            out.append({**_entry(_tidy(f["title"]), f["year"], f["imdb"], None, f["kind"]), "line": i, "rank": self.ranks.get(i)})
         used = set(spots)
         return out, [{"line": i, "text": r["text"][:300]} for i, r in enumerate(self.rows) if i not in used]
 

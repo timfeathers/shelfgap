@@ -13,7 +13,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from . import episodes as eps
 from . import drives as disks
 from . import __version__
-from . import cleanup, importer, people, records, saved, titles, wanted
+from . import charts, cleanup, importer, listing, people, records, saved, titles, wanted
 from .auth import Auth
 from .filters import Filters
 from .plex import PinSignIn, Plex, PlexError, SignInNeeded
@@ -93,6 +93,9 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                     continue
                 rows, added, left = saved.follow(old["rows"], entries, s["tmdb"])
                 store.saved_put(kind, key, old["name"], old["section"], rows)
+                for c in store.charts():
+                    if c["tmdb"] == s["tmdb"] and {"kind": kind, "key": key} in c["lists"]:
+                        store.chart_put(c["id"], c["name"], c["link"], now, c["ranked"], c["tmdb"], charts.clean([{**e, "got": None} for e in entries]))
                 names = lambda rs: [f"{r['title']} ({r['year']})" if r["year"] else r["title"] for r in rs][:200]  # noqa: E731
                 store.set_source(kind, key, s["tmdb"], now, ([{"at": now, "added": names(added), "left": names(left)}] if added or left else []) + s["news"][:19])
 
@@ -626,9 +629,10 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
         else:
             entries, left = importer.read(text, items, bool(data.get("plain")))
+            name = listing.heading(left, min((e.get("line") or 0 for e in entries), default=0))
         if not entries:
             raise ValueError("No titles found in that. Paste the list itself, or choose a CSV file.")
-        return jsonify(name=name, source=where and where[1], entries=importer.match(entries, items), left=left)
+        return jsonify(name=name, source=where and where[1], ranked=sum(bool(e.get("rank")) for e in entries) >= 0.8 * len(entries), entries=importer.match(entries, items), left=left)
 
     # --- what imported lists still need -------------------------------------
 
@@ -748,6 +752,72 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             elif any(r["got"] in entry for r in rows[p["n"] + 1:] if r["got"]):
                 plex().move(kind, key, entry[p["key"]])
 
+    # --- the lists behind your lists, and one ranking from all of them ------
+
+    @app.get("/api/charts")
+    def show_charts():
+        return jsonify(charts=store.charts())
+
+    @app.post("/api/charts")
+    def save_chart():
+        data, name = body(), ""
+        rows, name = charts.clean(data.get("rows")), str(data.get("name") or "").strip()[:200]
+        if not rows:
+            raise ValueError("There are no titles to keep.")
+        if not name:
+            raise ValueError("Give the source a name.")
+        tmdb, use = data.get("source") if type(data.get("source")) is int else None, data.get("list")
+        link = charts.link(data.get("link")) or (f"https://www.themoviedb.org/list/{tmdb}" if tmdb else "")
+        with write_lock:
+            old = next((c for c in store.charts(rows=True) if tmdb and c["tmdb"] == tmdb or c["link"] == link and importer.fold(c["name"]) == importer.fold(name) and c["at"]), None)
+            if old:
+                rows = rows if tmdb else charts.join(old["rows"], rows)
+            number = store.chart_put(old and old["id"], name, link, int(time.time()), bool(data.get("ranked")), tmdb, rows)
+            if isinstance(use, dict) and type(use.get("key")) is int:
+                check_kind(use.get("kind"))
+                store.chart_use(number, use["kind"], use["key"])
+        return jsonify(id=number, updated=bool(old), count=len(rows))
+
+    @app.patch("/api/charts/<int:number>")
+    def edit_chart(number):
+        data, change = body(), {}
+        if "name" in data:
+            change["name"] = str(data["name"]).strip()[:200]
+            if not change["name"]:
+                raise ValueError("Give the source a name.")
+        if "link" in data:
+            change["link"] = charts.link(data["link"])
+            if str(data["link"] or "").strip() and not change["link"]:
+                raise ValueError("That doesn't look like a web address.")
+        if "ranked" in data:
+            change["ranked"] = int(bool(data["ranked"]))
+        store.chart_edit(number, **change)
+        return jsonify(ok=True)
+
+    @app.delete("/api/charts/<int:number>")
+    def drop_chart(number):
+        store.chart_drop(number)
+        return jsonify(ok=True)
+
+    @app.post("/api/charts/use")
+    def use_charts():
+        data = body()
+        check_kind(data.get("kind"))
+        if type(data.get("key")) is not int:
+            raise ValueError("Expected a list")
+        for number in ints(data.get("charts")):
+            store.chart_use(number, data["kind"], data["key"], bool(data.get("on")))
+        return jsonify(ok=True)
+
+    @app.post("/api/ranking")
+    def ranking():
+        data, chosen = body(), None
+        if data.get("charts") is not None:
+            chosen = set(ints(data["charts"]))
+        lean = data.get("lean") if data.get("lean") in charts.LEANS else "even"
+        used = [c for c in store.charts(rows=True) if chosen is None or c["id"] in chosen]
+        return jsonify(charts=[{k: v for k, v in c.items() if k != "rows"} for c in used], titles=charts.combine(used, store.for_matching(), lean))
+
     # --- playlists and collections -----------------------------------------
 
     @app.get("/api/lists")
@@ -830,6 +900,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 old = store.saved_get(kind, key)
                 if old:
                     meta["saved"] = {"name": old["name"], "rows": old["rows"], "source": store.sources().get((kind, key))}
+                meta["charts"] = [c["id"] for c in store.charts() if {"kind": kind, "key": key} in c["lists"]]
                 meta["pinned"] = [kind, key] in read_pins()
                 undo = store.trash_add(meta)
             try:
@@ -951,6 +1022,8 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 store.saved_put(kind, key, old["saved"]["name"], old.get("section"), old["saved"]["rows"])
                 if old["saved"].get("source"):
                     store.set_source(kind, key, *(old["saved"]["source"][f] for f in ("tmdb", "at", "news")))
+            for number in {c["id"] for c in store.charts()} & set(old.get("charts") or []):
+                store.chart_use(number, kind, key)
             if old["summary"]:
                 plex().edit(kind, key, summary=old["summary"])
             if old.get("sort") == 2:

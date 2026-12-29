@@ -313,3 +313,5 @@ button[aria-busy=true] { opacity: .6; }
 .fields h3 { font-size: 13px; color: var(--soft); margin: 0 0 6px; }
 .choice { display: flex; gap: 10px; align-items: center; padding: 5px 6px; }
 .more .link { text-align: left; white-space: normal; }
+.source input:not([type=checkbox]) { flex: 1 1 160px; min-width: 0; max-width: 420px; }
+.info .about { white-space: pre-line; overflow-wrap: anywhere; max-height: 7em; overflow-y: auto; }

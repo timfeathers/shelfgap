@@ -1,0 +1,139 @@
+import json
+import sqlite3
+
+import pytest
+
+from shelfgap import charts, importer, listing
+from shelfgap.app import create_app
+from shelfgap.importer import parse, read
+from shelfgap.store import Store
+
+H = {"X-Shelfgap": "1"}
+
+
+def item(key, title, year, imdb=None, tmdb=None, rating=7.0, kind="movie"):
+    return {"key": key, "type": kind, "title": title, "sort_title": title, "original": "", "year": year, "section": 1, "imdb": imdb, "tmdb": tmdb, "tvdb": None,
+            "minutes": 90, "rating": rating, "added": 1, "genres": "[]", "watched": 0, "episodes": 0, "resolution": "1080"}
+
+
+LIB = [item(1, "Amber Harbor", 1972, "tt0000001", "11"), item(2, "Silent Orchard", 1994, "tt0000002", "12", 8.5), item(3, "Paper Empire", 2011, "tt0000003", "13", 6.0)]
+
+
+def chart(number, text, ranked=True, name="x"):
+    return {"id": number, "name": name, "ranked": ranked, "rows": charts.clean([{**e, "got": None} for e in parse(text)])}
+
+
+def table(rows):
+    return {r["title"]: [p[:2] for p in sorted(r["places"])] for r in rows}
+
+
+def test_the_same_movie_on_every_list():
+    a = chart(1, "1. Silent Orchard (1994)\n2. Lost River (1950)\n3. Amber Harbor (1973)")
+    b = chart(2, "Position,Const,Title,Year\n1,tt0000001,Amber Harbor,1972\n2,tt0000099,Lost River,1950\n3,tt0000098,Lost River,1999")
+    c = chart(3, "Lost River\nThe Silent Orchard", ranked=False)
+    a["rows"][2]["key"] = 1  # confirmed by hand, a year off
+    got = charts.combine([a, b, c], LIB)
+    # "Lost River" without a year could be either of two, so it stays apart.
+    assert [(r["title"], r["year"], r["key"], [p[:2] for p in sorted(r["places"])]) for r in got if r["title"] != "Lost River"] == [
+        ("Amber Harbor", 1972, 1, [[1, 3], [2, 1]]), ("Silent Orchard", 1994, 2, [[1, 1], [3, None]])]
+    assert sorted((r["year"] or 0, r["imdb"] or "", len(r["places"])) for r in got if r["title"] == "Lost River") == [(0, "", 1), (1950, "tt0000099", 2), (1999, "tt0000098", 1)]
+    c = chart(3, "Lost River", ranked=False)
+    b["rows"].pop()
+    assert table(charts.combine([a, b, c], LIB))["Lost River"] == [[1, 2], [2, 2], [3, None]]
+
+
+def test_points():
+    assert charts.points(1, 10) == charts.points(1, 1000) == 100
+    assert charts.points(10, 10) == charts.points(10, 500) > 85
+    assert 100 > charts.points(None, 10) == charts.points(None, 50) > charts.points(None, 100) > charts.points(None, 1000)
+    assert charts.points(100, 100, "high") < charts.points(100, 100) < charts.points(100, 100, "many")
+    ranked = sum(charts.points(n, 100) for n in range(1, 101))
+    assert abs(ranked - 100 * charts.points(None, 100)) < 0.01  # without an order a list hands out just as much
+    lists = [chart(n, "Amber Harbor (1972)\nPaper Empire (2011)") for n in (1, 2)] + [chart(3, "Silent Orchard (1994)")]
+    assert [r["key"] for r in charts.combine(lists, LIB)] == [1, 3, 2]
+    tie = [chart(1, "Paper Empire (2011)"), chart(2, "Silent Orchard (1994)")]
+    assert [r["key"] for r in charts.combine(tie, LIB)] == [2, 3]  # the better rated one
+
+
+def test_countdowns_and_doubles():
+    down = chart(1, "3. Paper Empire (2011)\n2. Amber Harbor (1972)\n1. Silent Orchard (1994)")
+    assert table(charts.combine([down], LIB)) == {"Paper Empire": [[1, 3]], "Amber Harbor": [[1, 2]], "Silent Orchard": [[1, 1]]}
+    twice = chart(1, "Paper Empire (2011)\nAmber Harbor (1972)\nPaper Empire (2012)")
+    assert table(charts.combine([twice], LIB))["Paper Empire"] == [[1, 1]]
+
+
+def test_ranks_in_messy_text():
+    words = "Plot of a film that nobody quite remembers any more, sadly."
+    films = ["Amber Harbor", "Silent Orchard", "Paper Empire", "Lost River", "Blue Door"]
+    above = "\n".join(f"#{5 - n}\n{t}\n(19{70 + n})\n{words}" for n, t in enumerate(films))
+    below = "\n".join(f"{t} (19{70 + n})\n#{5 - n}\n{words}" for n, t in enumerate(films))
+    for text in (above, below):
+        assert [(e["title"], e["rank"]) for e in read(text, LIB)[0]] == list(zip(films, (5, 4, 3, 2, 1)))
+
+
+def test_links():
+    assert charts.link("example.com/list") == "https://example.com/list" and charts.link("https://a.org/x?y=1") == "https://a.org/x?y=1"
+    assert charts.link("javascript:alert(1)") == charts.link("nonsense") == charts.link(None) == ""
+
+
+@pytest.fixture
+def c(tmp_path):
+    store = Store(str(tmp_path))
+    store.replace_library([{"id": 1, "title": "Movies", "type": "movie"}], LIB)
+    client = create_app(str(tmp_path), "http://localhost:1", "", "", 0).test_client()
+
+    def call(method, url, data=None, code=200):
+        r = client.open(url, method=method, json=data, headers=H)
+        assert r.status_code == code, r.get_data(as_text=True)
+        return r.get_json()
+    call.store = store
+    return call
+
+
+def test_keeping_sources(c):
+    found = c("POST", "/api/import", {"text": "The 3 Best Films Ever\nBy Someone\n1. Amber Harbor (1972)\nA long line that tells you all about the plot of this film.\n2. Silent Orchard (1994)\nAnother long line that tells you all about the plot of this one.\n3. Lost River (1950)\nDirected by: Mara Voss"})
+    assert found["name"] == "The 3 Best Films Ever" and found["ranked"]
+    rows = [{**e, "got": (e["keys"] or [None])[0]} for e in found["entries"]]
+    first = c("POST", "/api/charts", {"name": "Best", "link": "example.com/a", "ranked": True, "rows": rows, "list": {"kind": "playlist", "key": 5}})
+    assert first["count"] == 3 and not first["updated"]
+    # Another page of the same list joins it, and the same page again changes nothing.
+    more = [{"title": f"Film {n}", "year": 1950 + n, "rank": n} for n in (4, 5)]
+    assert c("POST", "/api/charts", {"name": "best", "link": "https://example.com/a", "ranked": True, "rows": more}) == {"id": first["id"], "updated": True, "count": 5}
+    second = c("POST", "/api/charts", {"name": "Best", "link": "", "ranked": False, "rows": rows[:1]})
+    assert second["id"] != first["id"]
+    c("POST", "/api/charts", {"name": "", "rows": rows}, 400)
+    c("PATCH", f"/api/charts/{second['id']}", {"link": "javascript:alert(1)"}, 400)
+    c("PATCH", f"/api/charts/{second['id']}", {"name": "Other", "link": "https://b.org/x", "ranked": True})
+    kept = {x["id"]: x for x in c("GET", "/api/charts")["charts"]}
+    assert (kept[second["id"]]["name"], kept[second["id"]]["link"], kept[second["id"]]["ranked"]) == ("Other", "https://b.org/x", True)
+    assert kept[first["id"]]["lists"] == [{"kind": "playlist", "key": 5}] and kept[first["id"]]["count"] == 5
+    got = c("POST", "/api/ranking", {})
+    assert got["titles"][0]["title"] == "Amber Harbor" and len(got["titles"][0]["places"]) == 2 and len(got["charts"]) == 2
+    assert len(c("POST", "/api/ranking", {"charts": [second["id"]], "lean": "many"})["titles"]) == 1
+    c("POST", "/api/charts/use", {"charts": [first["id"]], "kind": "playlist", "key": 5, "on": False})
+    c("DELETE", f"/api/charts/{second['id']}")
+    left = c("GET", "/api/charts")["charts"]
+    assert [x["id"] for x in left] == [first["id"]] and left[0]["lists"] == []
+
+
+def test_lists_from_an_older_version_become_sources(tmp_path):
+    store = Store(str(tmp_path))
+    store.saved_put("playlist", 5, "Old one", None, [{"title": "Amber Harbor", "year": 1972, "imdb": None, "tmdb": None, "kind": None, "original": "", "got": 1, "skip": False, "no": []}, {"title": "Gone", "year": 1990, "left": True}])
+    with sqlite3.connect(store.path) as db:
+        db.execute("DROP TABLE charts")
+        db.execute("DROP TABLE chart_use")
+    for _ in range(2):
+        store = Store(str(tmp_path))
+        kept = store.charts(rows=True)
+        assert [(x["name"], x["count"], x["ranked"], x["lists"]) for x in kept] == [("Old one", 1, False, [{"kind": "playlist", "key": 5}])]
+        assert charts.combine(kept, LIB)[0]["key"] == 1
+    assert json.dumps(kept)
+
+
+def test_a_name_above_a_plain_list():
+    text = "Best Harbor Movies\n\nAmber Harbor (1972)\nSilent Orchard (1994)\nLost River (1988)\nCopper Moon (2001)"
+    entries, left = importer.read(text)
+    assert [e["title"] for e in entries] == ["Amber Harbor", "Silent Orchard", "Lost River", "Copper Moon"]
+    assert listing.heading(left, entries[0]["line"]) == "Best Harbor Movies"
+    mine = [{"key": 1, "title": "Best Harbor Movies", "original": "", "year": 1990, "type": "movie", "imdb": None, "tmdb": None}]
+    assert len(importer.read(text, mine)[0]) == 5

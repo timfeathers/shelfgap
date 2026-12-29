@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS series (id INTEGER PRIMARY KEY, name TEXT, poster TEX
 CREATE TABLE IF NOT EXISTS followed (id INTEGER PRIMARY KEY, name TEXT, films TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS unwanted (mark TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS sources (kind TEXT, key INTEGER, tmdb INTEGER, at INTEGER, news TEXT, PRIMARY KEY (kind, key));
+CREATE TABLE IF NOT EXISTS charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT);
+CREATE TABLE IF NOT EXISTS chart_use (kind TEXT, key INTEGER, chart INTEGER, PRIMARY KEY (kind, key, chart));
 CREATE TABLE IF NOT EXISTS ignored (key INTEGER PRIMARY KEY);
 """
 COLUMNS = ("key", "type", "title", "sort_title", "year", "section", "minutes", "rating", "added",
@@ -49,7 +51,14 @@ class Store:
             if columns and "version" not in columns:
                 db.execute("DROP TABLE files")  # only a copy of what Plex says, so read it again
                 db.execute("DELETE FROM settings WHERE key IN ('files_read','episode_files_read')")
+            fresh = not db.execute("SELECT 1 FROM sqlite_master WHERE name='charts'").fetchone()
             db.executescript(SCHEMA)
+            if fresh:  # lists imported before sources were kept apart become one source each, without an order
+                for r in db.execute("SELECT kind,key,name,data FROM saved ORDER BY name COLLATE NOCASE").fetchall():
+                    rows = [{**{f: x.get(f) for f in ("title", "year", "imdb", "tmdb", "kind", "original")}, "key": x.get("got"), "no": x.get("no") or [], "rank": None}
+                            for x in json.loads(r["data"]) if not x.get("left")]
+                    n = db.execute("INSERT INTO charts (name,link,at,ranked,tmdb,data) VALUES (?,'',0,0,NULL,?)", (r["name"], json.dumps(rows))).lastrowid
+                    db.execute("INSERT INTO chart_use VALUES (?,?,?)", (r["kind"], r["key"], n))
             if "original" not in [r["name"] for r in db.execute("PRAGMA table_info(items)")]:
                 db.execute("ALTER TABLE items ADD COLUMN original TEXT")
                 db.execute("DELETE FROM settings WHERE key='synced'")  # read the library again
@@ -96,7 +105,7 @@ class Store:
     def for_matching(self):
         with self.db() as db:
             return [dict(r) for r in db.execute(
-                "SELECT key,type,title,original,year,section,imdb,tmdb FROM items ORDER BY section,key")]
+                "SELECT key,type,title,original,year,section,imdb,tmdb,rating FROM items ORDER BY section,key")]
 
     def count(self):
         with self.db() as db:
@@ -125,6 +134,43 @@ class Store:
         with self.db() as db:
             db.execute("DELETE FROM saved WHERE kind=? AND key=?", (kind, key))
             db.execute("DELETE FROM sources WHERE kind=? AND key=?", (kind, key))
+            db.execute("DELETE FROM chart_use WHERE kind=? AND key=?", (kind, key))
+
+    # --- the lists that were imported, as they were published ---
+
+    def charts(self, rows=False):
+        with self.db() as db:
+            uses = {}
+            for u in db.execute("SELECT * FROM chart_use"):
+                uses.setdefault(u["chart"], []).append({"kind": u["kind"], "key": u["key"]})
+            out = []
+            for r in db.execute("SELECT * FROM charts ORDER BY name COLLATE NOCASE, id"):
+                data = json.loads(r["data"])
+                out.append({"id": r["id"], "name": r["name"], "link": r["link"], "at": r["at"], "ranked": bool(r["ranked"]), "tmdb": r["tmdb"],
+                            "count": len(data), "lists": uses.get(r["id"], []), **({"rows": data} if rows else {})})
+            return out
+
+    def chart_put(self, number, name, link, at, ranked, tmdb, rows):
+        with self.db() as db:
+            if number:
+                db.execute("UPDATE charts SET name=?,link=?,at=?,ranked=?,tmdb=?,data=? WHERE id=?", (name, link, at, int(ranked), tmdb, json.dumps(rows), number))
+                return number
+            return db.execute("INSERT INTO charts (name,link,at,ranked,tmdb,data) VALUES (?,?,?,?,?,?)", (name, link, at, int(ranked), tmdb, json.dumps(rows))).lastrowid
+
+    def chart_edit(self, number, **fields):
+        with self.db() as db:
+            for f in ("name", "link", "ranked"):
+                if f in fields:
+                    db.execute(f"UPDATE charts SET {f}=? WHERE id=?", (fields[f], number))
+
+    def chart_use(self, number, kind, key, on=True):
+        with self.db() as db:
+            db.execute("INSERT OR IGNORE INTO chart_use VALUES (?,?,?)" if on else "DELETE FROM chart_use WHERE kind=? AND key=? AND chart=?", (kind, key, number))
+
+    def chart_drop(self, number):
+        with self.db() as db:
+            db.execute("DELETE FROM charts WHERE id=?", (number,))
+            db.execute("DELETE FROM chart_use WHERE chart=?", (number,))
 
     def sources(self):
         """The TMDB lists that saved lists follow: {(kind, key): {tmdb, at, news}}"""

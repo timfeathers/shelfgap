@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const S = {
   items: [], byKey: new Map(), sections: [], lists: [], tag: 0,
   view: { name: "library" }, target: null, targetKeys: new Set(),
-  picked: new Map(), lastPicked: null, open: null, libAt: 0, imported: null, saved: [],
+  picked: new Map(), lastPicked: null, open: null, libAt: 0, imported: null, saved: [], charts: [],
   f: plainFilters(), person: null,
 };
 
@@ -202,7 +202,7 @@ async function loadLibrary() {
 }
 async function loadLists() {
   const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-  const [all, kept] = await Promise.all([api("/api/lists"), api("/api/saved")]);
+  const [all, kept] = await Promise.all([api("/api/lists"), api("/api/saved"), loadCharts()]);
   S.lists = all.lists.sort((a, b) => order.compare(a.title, b.title)); S.saved = kept.saved;
   drawSide();
 }
@@ -433,6 +433,7 @@ function newList(items = [], name = "") {
   const title = h("input", { value: name, required: true, maxLength: 200 });
   const kind = h("select", {}, h("option", { value: "playlist" }, "Playlist"),
     ...S.sections.filter((s) => canCollect && (!items.length || s.id === sections[0])).map((s) => h("option", { value: s.id }, `Collection in ${s.title}`)));
+  const summary = h("textarea", { rows: 2 });
   const error = h("p", { className: "error", role: "alert" });
   const save = h("button", { className: "primary" }, "Create");
   dialog(h("form", { onsubmit: async (e) => {
@@ -444,14 +445,14 @@ function newList(items = [], name = "") {
     }
     save.disabled = true; error.textContent = "";
     try {
-      const r = await api("/api/lists", "POST", { ...list, title: title.value, items: items.map((i) => i.key) }, `Creating ${title.value.trim()}…`);
+      const r = await api("/api/lists", "POST", { ...list, title: title.value, summary: summary.value.trim(), items: items.map((i) => i.key) }, `Creating ${title.value.trim()}…`);
       closeDialog(); S.picked.clear(); await loadLists();
       const made = S.lists.find((l) => l.kind === list.kind && l.key === r.key) || { ...list, key: r.key, title: title.value };
       await openList(made);
       toast(`Created ${made.title}${r.added ? ` with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}` : ""}.`);
     } catch (err) { error.textContent = err.message; save.disabled = false; }
   } }, h("h2", {}, items.length ? `New list from ${plural(items.length, "title")}` : "New list"),
-  h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Kind", kind),
+  h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Description, if you want one", summary),
   !canCollect && h("p", { className: "soft" }, "Collections hold titles from one library, so this selection can only be a playlist."),
   error, h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), save)));
   title.focus();
@@ -550,7 +551,9 @@ function drawList(top) {
   $("main").replaceChildren(h("div", { className: "bar" },
     h("div", { className: "info", style: `--h:${hue(l)}` }, h("h1", {}, icon(iconOf(l)), l.title),
       h("p", { className: "soft" }, [kind, plural(l.items.length, l.kind === "playlist" ? "video" : "title"), minutes && l.kind === "playlist" && time(minutes)].filter(Boolean).join(" · ")),
-      l.summary && h("p", {}, l.summary),
+      l.summary && h("p", { className: "about" }, l.summary),
+      chartsOf(l).length > 0 && h("p", {}, h("button", { className: "link", onclick: () => listSources(l) }, chartsOf(l).length === 1 ? `Source: ${chartsOf(l)[0].name}` : `${chartsOf(l).length} sources: ${names(chartsOf(l).map((c) => c.name), 3)}`)),
+      !l.summary && !l.smart && h("p", {}, h("button", { className: "link soft", onclick: () => editList(l) }, "Add a description")),
       l.smart && h("p", { className: "soft" }, "Plex fills this smart list from a filter, so you can rename or delete it here but not change its titles.")),
     !l.smart && l.kind === "collection" && h("select", { "aria-label": "Order", onchange: (e) => attempt(async () => { await api(path(l), "PATCH", { sort: +e.target.value }); await openList(l); }) },
       ...[[0, "By release date"], [1, "By title"], [2, "My own order"]].map(([v, t]) => h("option", { value: v, selected: l.sort === v }, t))),
@@ -641,13 +644,15 @@ async function removeRows(entries) {
   await loadLists().catch(() => {});
   if (same(l, S.view)) await openList(l, true);
 }
-function editList(l) {
+function editList(l, credit) {
   const title = h("input", { value: l.title, required: true, maxLength: 200 }), summary = h("textarea", { rows: 4, value: l.summary });
-  const error = h("p", { className: "error", role: "alert" });
+  const error = h("p", { className: "error", role: "alert" }), sources = creditText(l);
+  const addSources = () => { const old = summary.value.replace(/\s*Sources: [^]*$/, ""); summary.value = (old ? old + "\n\n" : "") + sources; };
+  if (credit) addSources();
   dialog(h("form", { onsubmit: async (e) => {
     e.preventDefault();
     try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Description", summary), error,
+  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
   h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   title.focus();
 }
@@ -683,7 +688,7 @@ async function showTrash() {
 // --- import -------------------------------------------------------------------------------
 const TICK = { owned: "In your library", check: "Please check", missing: "Not in your library" };
 function showImport() {
-  S.view = { name: "import" }; S.target = null; document.body.classList.remove("show-side"); drawSide();
+  openTab();
   if (S.imported) return showMatches();
   const text = h("textarea", { rows: 12, "aria-label": "The list", placeholder: "The Godfather (1972)\nHeat (1995)\n…" });
   const key = h("input", { autocomplete: "off", "aria-label": "TMDB key" }), keyBox = h("div", { className: "field", hidden: true });
@@ -699,13 +704,13 @@ function showImport() {
         keyBox.replaceChildren(h("p", {}, r.refused ? "TMDB didn't accept that key. " : "TMDB links need a free key, once. ", h("a", { href: "https://www.themoviedb.org/settings/api", target: "_blank", rel: "noopener" }, "Get one from your TMDB account"), " and paste it here."), key);
         key.focus();
       } else {
-        S.imported = { source: r.source, name: r.name || fileName, text: text.value, left: r.left, rows: r.entries.map(importRow), show: "all" };
+        S.imported = { source: r.source, name: r.name || fileName, text: text.value, left: r.left, from: r.name || fileName, link: r.source ? `https://www.themoviedb.org/list/${r.source}` : "", ranked: !!r.ranked, to: S.keepOnly ? "source" : undefined, rows: r.entries.map(importRow), show: "all" };
         if (S.view.name === "import") showMatches();
       }
     } catch (e) { error.textContent = e.message; }
     running = go.disabled = false;
   };
-  $("main").replaceChildren(h("div", { className: "scroll" }, h("form", { className: "import", onsubmit: (e) => { e.preventDefault(); run(); } },
+  $("main").replaceChildren(importTabs("import"), h("div", { className: "scroll" }, h("form", { className: "import", onsubmit: (e) => { e.preventDefault(); run(); } },
     h("h1", {}, "Import a list"),
     h("p", { className: "soft" }, "Paste a list, or a link to a public TMDB list. You can select a whole web page and paste it: Shelfgap finds the titles between the scores, plots and names, and shows you what it left out. IMDb lists also have an Export button, and you can choose that CSV file here."),
     text, keyBox, error,
@@ -732,7 +737,7 @@ function showMatches() {
   const im = S.imported, count = (s) => im.rows.filter((r) => r.status === s).length;
   const name = h("input", { value: im.name, placeholder: "Name for the new list", "aria-label": "Name", maxLength: 200, oninput: (e) => { im.name = e.target.value; } });
   const to = h("select", { "aria-label": "Where to put them", onchange: (e) => { im.to = e.target.value; sync(); } },
-    h("option", { value: "playlist" }, "New playlist"), ...S.sections.map((s) => h("option", { value: "c" + s.id }, `New collection in ${s.title}`)),
+    h("option", { value: "playlist" }, "New playlist"), !im.charts && h("option", { value: "source" }, "No list, only keep it as a source"), ...S.sections.map((s) => h("option", { value: "c" + s.id }, `New collection in ${s.title}`)),
     ...S.lists.filter((l) => !l.smart).map((l) => h("option", { value: `${l.kind}/${l.key}` }, `Add to ${l.title} (${l.kind})`)));
   const again = im.name && S.lists.find((l) => !l.smart && fold(l.title) === fold(im.name));
   if (im.to) to.value = im.to; else if (again) to.value = `${again.kind}/${again.key}`;
@@ -740,7 +745,7 @@ function showMatches() {
   const go = h("button", { className: "primary", onclick: () => save() });
   const target = () => {
     const v = to.value;
-    if (v === "playlist") return { kind: "playlist" };
+    if (v === "playlist" || v === "source") return { kind: v };
     if (v[0] === "c" && !v.includes("/")) return { kind: "collection", section: +v.slice(1) };
     return S.lists.find((l) => `${l.kind}/${l.key}` === v);
   };
@@ -755,7 +760,7 @@ function showMatches() {
   const note = h("span", { className: "soft" });
   const sync = () => {
     const n = chosen().length, ticked = im.rows.filter((r) => r.use).length, t = target();
-    name.hidden = !!t.key; go.disabled = saving; go.textContent = t.key ? `Add ${plural(n, "title")}` : n ? `Create with ${plural(n, "title")}` : "Create an empty list";
+    name.hidden = !!t.key || t.kind === "source"; go.disabled = saving; go.textContent = t.kind === "source" ? "Keep as a source" : t.key ? `Add ${plural(n, "title")}` : n ? `Create with ${plural(n, "title")}` : "Create an empty list";
     note.textContent = t.kind === "collection" && ticked > n ? `${plural(ticked - n, "ticked title isn't", "ticked titles aren't")} in that library.` : "";
   };
   const called = (k) => { const i = S.byKey.get(k); return i ? `${i.title} (${i.year || "?"})${i.type === "show" ? ", TV" : ""}${S.sections.length > 2 ? `, ${S.sections.find((s) => s.id === i.section)?.title}` : ""}` : "Unknown"; };
@@ -803,9 +808,21 @@ function showMatches() {
   const tabs = h("div", { className: "tabs" });
   const drawTabs = () => tabs.replaceChildren(...[["all", "All", im.rows.length], ...Object.entries(TICK).map(([s, t]) => [s, t, count(s)]), ...(im.left?.length ? [["left", "Left out", im.left.length]] : [])].map(([s, t, n]) =>
     h("button", { "aria-pressed": String(im.show === s), onclick: () => { im.show = s; drawTabs(); filter(); } }, `${t} ${n.toLocaleString()}`)));
+  // Where the list came from. It is kept with the titles, for the credits and for the combined ranking.
+  const from = h("input", { value: im.from || "", maxLength: 200, placeholder: "Name of the source", "aria-label": "Name of the source", oninput: (e) => { im.from = e.target.value; } });
+  const where = h("input", { value: im.link || "", inputMode: "url", placeholder: "Its link, if you like", "aria-label": "Link to the source", oninput: (e) => { im.link = e.target.value; } });
+  const sourceBar = !im.charts && h("div", { className: "bar source" }, h("span", { className: "soft" }, "Source"), from, where, h("label", { title: "The place of each title then counts in the combined ranking" }, h("input", { type: "checkbox", checked: im.ranked, onchange: (e) => { im.ranked = e.target.checked; } }), "In order, best first"));
+  const keepSource = (list) => api("/api/charts", "POST", { name: im.from?.trim() || name.value.trim() || list?.title, link: im.link, ranked: im.ranked, source: im.source, list: list && { kind: list.kind, key: list.key },
+    rows: im.rows.map((r) => ({ title: r.title, year: r.year, imdb: r.imdb, tmdb: r.tmdb, kind: r.kind, original: r.original, rank: r.rank, got: r.status === "owned" || (r.status === "check" && r.use) ? r.key : null, no: r.refused || [] })) });
+  const keepOnly = () => attempt(async () => {
+    if (!im.from?.trim()) { toast("Give the source a name first."); return from.focus(); }
+    const r = await keepSource(); S.imported = null; S.keepOnly = true; await loadCharts(); showImport();
+    toast(`${r.updated ? "Updated" : "Kept"} ${im.from.trim()} with ${plural(r.count, "title")}. Paste the next one, or see the ranking.`, "See the ranking", showRanking);
+  });
   let saving = false;
   async function save() {
     if (saving) return;
+    if (to.value === "source") return keepOnly();
     const t = target(), keys = chosen(), items = keys.map((k) => S.byKey.get(k)).filter(Boolean);
     if (!t.key && !name.value.trim()) { toast("Give the new list a name first."); return name.focus(); }
     saving = true;
@@ -815,11 +832,13 @@ function showMatches() {
     await attempt(async () => {
       let list = t, r;
       if (t.key) r = await api(path(t) + "/items", "POST", { items: keys });
-      else { r = await api("/api/lists", "POST", { ...t, title: name.value, items: keys, keep_order: true }); list = { ...t, key: r.key, title: name.value.trim() }; }
+      else { r = await api("/api/lists", "POST", { ...t, title: name.value, items: keys, keep_order: true, summary: im.about }); list = { ...t, key: r.key, title: name.value.trim() }; }
       // Remember the whole source, so what's missing now can be added when it turns up.
       await api(`/api/saved/${list.kind}/${list.key}`, "POST", { source: im.source, rows: im.rows.map(({ title, year, imdb, tmdb, kind, original, ...x }) => ({ title, year, imdb, tmdb, kind, original,
         got: x.use ? copy(x, t) || null : null, skip: !x.use && x.status === "owned", no: x.refused || (!x.use && x.status === "check" ? x.keys : []) })) });
-      S.imported = null; await loadLists(); await openList(list);
+      if (im.charts) await api("/api/charts/use", "POST", { kind: list.kind, key: list.key, charts: im.charts, on: true });
+      else await keepSource(list);
+      S.imported = null; S.keepOnly = false; await loadLists(); await openList(list);
       const left = savedFor(list), more = left && left.total > left.have ? ` The ${plural(left.total - left.have, "missing title is", "missing titles are")} saved with it.` : "";
       toast((t.key ? report(list, r) : `Created ${list.title} with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}.`) + more);
     });
@@ -831,7 +850,7 @@ function showMatches() {
   $("main").replaceChildren(h("div", { className: "bar" }, h("h1", { className: "grow" }, `You have ${(count("owned")).toLocaleString()} of ${im.rows.length.toLocaleString()}`),
     missing.length > 0 && h("button", { onclick: () => download("missing.txt", missing.map((r) => [r.title, r.year && `(${r.year})`, r.imdb].filter(Boolean).join(" ")).join("\n") + "\n") }, "Save missing titles"),
     h("button", { onclick: () => { S.imported = null; showImport(); } }, "Start over")),
-  h("div", { className: "bar" }, tabs, unsure.length > 0 && h("button", { className: "primary", title: "Uses the match shown beside each title", onclick: () => decide(unsure, true) }, unsure.length === 1 ? "Yes to the one to check" : `Yes to all ${unsure.length.toLocaleString()} to check`), view), leftBar, rows.el, leftRows.el, h("div", { className: "bar picked" }, to, name, note, h("span", { className: "grow" }), go));
+  h("div", { className: "bar" }, tabs, unsure.length > 0 && h("button", { className: "primary", title: "Uses the match shown beside each title", onclick: () => decide(unsure, true) }, unsure.length === 1 ? "Yes to the one to check" : `Yes to all ${unsure.length.toLocaleString()} to check`), view), sourceBar || "", leftBar, rows.el, leftRows.el, h("div", { className: "bar picked" }, to, name, note, h("span", { className: "grow" }), go));
   drawTabs(); filter(); sync();
 }
 function download(name, text) {

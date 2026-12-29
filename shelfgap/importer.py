@@ -18,7 +18,7 @@ MAX = 5000
 COLUMNS = {"imdb": ("const", "imdbid", "tconst", "imdb"), "tmdb": ("tmdbid", "tmdb"),
            "title": ("title", "name", "movie", "film", "show"), "year": ("year", "releaseyear"),
            "kind": ("titletype", "type", "mediatype"), "url": ("url", "link"),
-           "original": ("originaltitle",)}
+           "original": ("originaltitle",), "rank": ("position", "rank", "place")}
 
 
 class NeedKey(Exception):
@@ -63,6 +63,12 @@ def read(text, items=(), plain=False):
         entries = [_entry(line, line=n) for n, line in enumerate(x.strip() for x in text.split("\n")) if line]
     elif entries is None:
         entries, left = listing.Text(text, items).read()
+        first, rest = entries[:1], entries[1:]
+        # A page's own name for its list, above titles that have a year or a rank, isn't a title.
+        if (len(rest) > 2 and not (first[0]["year"] or first[0]["imdb"] or first[0].get("rank")) and listing.HEADING.search(first[0]["title"])
+                and sum(bool(e["year"] or e.get("rank")) for e in rest) > len(rest) * .8
+                and not any(fold(i["title"]) == fold(first[0]["title"]) for i in items)):
+            entries, left = rest, [{"text": first[0]["title"], "line": first[0]["line"]}] + left
     seen, out = set(), []
     for e in entries:
         mark = e["imdb"] or (e["kind"], e["tmdb"] or (fold(e["title"]), e["year"]))
@@ -105,7 +111,7 @@ def _parse_csv(text):
         year = re.search(YEAR, cell("year"))
         out.append(_entry(cell("title"), int(year[0]) if year else None, imdb[0] if imdb else None,
                           cell("tmdb") if cell("tmdb").isdigit() else None, _kind(cell("kind")),
-                          cell("original")))
+                          cell("original"), rank=int(cell("rank")) if cell("rank").isdigit() else None))
     return out
 
 
@@ -211,6 +217,6 @@ def match(entries, items, fuzzy=True):
         status, found, tick = find(e)
         out.append({"title": e["title"] or (found[0]["title"] if found else e["imdb"] or f"TMDB {e['tmdb']}"),
                     "year": e["year"], "imdb": e["imdb"], "tmdb": e["tmdb"], "kind": e["kind"],
-                    "original": e["original"], "line": e.get("line"), "status": status, "tick": tick,
+                    "original": e["original"], "line": e.get("line"), "rank": e.get("rank"), "status": status, "tick": tick,
                     "keys": [i["key"] for i in found]})
     return out

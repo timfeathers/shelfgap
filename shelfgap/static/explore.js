@@ -119,7 +119,7 @@ async function backFromPerson() {
   if (view.name === "list") { await openList(open, false, tab); const rows = tab === "missing" ? missRows : listRows; if (rows) rows.at = listAt; }
   else if (view.name === "drive") showDrive(view.path);
   else if (view.name === "missing") showMissing();
-  else if (view.name === "import") showImport();
+  else if (view.name === "import") importPage(view.tab);
   else if (view.name === "wanted") showGaps();
   else if (view.name === "surprise") surpriseMe();
   else if (view.name === "cleanup") showCleanup();
