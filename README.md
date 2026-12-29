@@ -42,7 +42,7 @@ Every setting is optional and explained in [.env.example](.env.example). After a
 - **Your drives aren't mounted under `/mnt`:** set `DRIVES`, for example to `/media`. This is only used for the drive pages.
 - **You forgot the password:** set `APP_PASSWORD` to a new one.
 
-Change or remove the password with the **Password** button in Shelfgap. Shelfgap uses plain HTTP, so keep it on your home
+Change or remove the password under **Settings**, at the bottom of the side panel. Shelfgap uses plain HTTP, so keep it on your home
 network and don't open its port to the internet.
 
 ## Filters and people
@@ -61,8 +61,8 @@ TMDB. This uses the same free key. Shelfgap sends TMDB the title's number or IMD
 no other way. Covers for these titles are looked up the same way as they come into view, and kept. Your browser loads the
 pictures from TMDB directly.
 
-**Rows**, **Posters** and the two size sliders sit right above the titles on every screen. The colors menu at the top has
-light, dark, and auto, which follows your computer. Each browser remembers its own choices.
+**Rows**, **Posters** and the two size sliders sit right above the titles on every screen. **Settings**, at the bottom of the side
+panel, has light, dark, and auto colors. Auto follows your computer. Each browser remembers its own choices.
 
 ## Wanted
 
@@ -82,13 +82,13 @@ a week. Under **My services** you tick what you subscribe to, and can then show 
 
 ## Titles to fix
 
-**Titles to fix**, under **Tools** at the bottom of the side panel, lists what Plex didn't match, what has no poster, and what may be matched to the wrong title.
+**Titles to fix**, under **Settings** at the bottom of the side panel, lists what Plex didn't match, what has no poster, and what may be matched to the wrong title.
 For the last one Shelfgap compares the title and year in the name of the file or folder with what Plex shows. A name without
 a year isn't checked. Shelfgap changes nothing here: open the title in Plex to fix it, or choose **It's right**.
 
 ## Free up space, and the library record
 
-Both are under **Tools** at the bottom of the side panel.
+Both are under **Settings** at the bottom of the side panel.
 
 **Free up space** lists extra copies, titles you have watched, and low-quality ones, and adds up their size. It only
 reports. Shelfgap never deletes a media file.

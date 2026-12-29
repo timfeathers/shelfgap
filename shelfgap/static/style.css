@@ -36,7 +36,6 @@ header { overflow-x: auto; white-space: nowrap; display: flex; align-items: cent
 .nav { border-color: transparent; background: none; }
 .nav[aria-current=page] { background: var(--tint); font-weight: 600; }
 #menu { display: none; }
-#theme { width: 92px; flex: none; }
 #sync { min-width: 60px; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
 #layout { flex: 1; display: flex; min-height: 0; }
 aside { width: var(--side, 300px); flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); }
@@ -268,7 +267,6 @@ button[aria-busy=true] { opacity: .6; }
 @media (max-width: 760px) {
   #menu { display: block; order: -3; }
   .brand { order: -2; }
-  #theme { order: -1; padding: 6px; font-size: 13px; width: 76px; }
   .view { flex: 1 0 100%; flex-wrap: nowrap; gap: 12px; margin: 0; }
   .view label { flex: 1; min-width: 0; }
   .view button { padding: 6px 8px; }
@@ -327,10 +325,12 @@ button[aria-busy=true] { opacity: .6; }
 fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 fieldset.plain legend { padding: 0; margin-bottom: 6px; }
 @media (max-width: 760px) { .rows .num.day, .row .num.day { display: block; width: 74px; white-space: normal; } .cards .row .num.day { display: none; } }
-#tools { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; font-size: 13px; text-align: left; }
-#tools:hover, #tools.on { background: var(--tint); color: var(--text); }
-#tools-menu { position: fixed; inset: auto; margin: 0; padding: 6px 0; min-width: 200px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); box-shadow: 0 4px 18px var(--shade); }
-#tools-menu .drive { padding: 9px 14px; font-size: 14px; }
+#settings { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; font-size: 13px; text-align: left; }
+#settings:hover, #settings.on { background: var(--tint); color: var(--text); }
+#settings-menu { position: fixed; inset: auto; margin: 0; padding: 6px 0; min-width: 200px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); box-shadow: 0 4px 18px var(--shade); }
+#settings-menu .drive { padding: 9px 14px; font-size: 14px; }
+#settings-menu label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 6px; padding: 9px 14px 4px; border-top: 1px solid var(--line); font-size: 14px; }
+#settings-menu select { padding: 4px 8px; }
 .credits .card h2 { margin: 0 0 6px; font-size: 16px; }
 .credits .card p { margin: 0 0 8px; }
 .credits img { display: block; height: auto; }

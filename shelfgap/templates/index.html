@@ -20,8 +20,6 @@
   <span class="grow"></span>
   <span id="sync" role="status"></span>
   <button id="refresh">Refresh library</button>
-  <select id="theme" aria-label="Colors" title="Colors. Auto matches your computer."><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Auto</option></select>
-  <button id="settings" class="nav">Password</button>
 </header>
 <div id="layout">
   <aside id="side">
@@ -42,8 +40,10 @@
     </div>
     <nav id="lists" aria-label="Playlists and collections"></nav>
     <section id="drives" aria-label="Drive space"></section>
-    <button id="tools" class="quiet" popovertarget="tools-menu" data-version="{{ release }}">Tools</button>
-    <div id="tools-menu" popover aria-label="Tools"></div>
+    <button id="settings" class="quiet" popovertarget="settings-menu" data-version="{{ release }}">Settings</button>
+    <div id="settings-menu" popover aria-label="Settings">
+      <label title="Auto matches your computer.">Colors <select id="theme"><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Auto</option></select></label>
+    </div>
   </aside>
   <div id="grip" role="separator" aria-orientation="vertical" aria-label="Width of the side panel" tabindex="0"></div>
   <main id="main"></main>

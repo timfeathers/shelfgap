@@ -2,7 +2,7 @@
 
 ## 1.3.1
 
-- **Tools:** Free up space, Library record, Titles to fix and About and credits are now in one menu, at the bottom of the side panel.
+- **Settings:** one menu at the bottom of the side panel now holds the colors, the password, Free up space, Library record, Titles to fix, and About and credits.
 - The credits page shows the TVmaze icon.
 
 ## 1.3.0

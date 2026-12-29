@@ -292,8 +292,8 @@ function drawSide() {
   $("side-fold").textContent = anyOpen ? "Fold all" : "Unfold all"; $("side-fold").disabled = !!q;
   $("side-fold").onclick = () => { for (const id of ids) setFolded(id, anyOpen); drawSide(); };
   let tool = false;
-  for (const b of document.querySelectorAll("#tools-menu [data-tool]")) S.view.name === b.dataset.tool ? (tool = true, b.setAttribute("aria-current", "page")) : b.removeAttribute("aria-current");
-  $("tools").classList.toggle("on", tool);
+  for (const b of document.querySelectorAll("#settings-menu [data-tool]")) S.view.name === b.dataset.tool ? (tool = true, b.setAttribute("aria-current", "page")) : b.removeAttribute("aria-current");
+  $("settings").classList.toggle("on", tool);
   for (const n of ["library", "import", "missing", "wanted", "trash"]) S.view.name === n ? $("nav-" + n).setAttribute("aria-current", "page") : $("nav-" + n).removeAttribute("aria-current");
 }
 
@@ -1118,8 +1118,7 @@ async function start() {
 }
 $("nav-library").onclick = () => { S.target = null; if (S.person) leavePerson(); showLibrary(); };
 $("nav-trash").onclick = showTrash;
-$("settings").onclick = showPassword;
-setUpTools();
+setUpSettings();
 $("nav-import").onclick = showImport;
 $("nav-missing").onclick = () => showMissing();
 $("surprise").onclick = () => surpriseMe();
