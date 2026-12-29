@@ -1,5 +1,10 @@
 # Changes
 
+## 1.3.1
+
+- **Tools:** Free up space, Library record, Titles to fix and About and credits are now in one menu, at the bottom of the side panel.
+- The credits page shows the TVmaze icon.
+
 ## 1.3.0
 
 - **Watch next:** the best titles of your combined ranking that you own and haven't watched.

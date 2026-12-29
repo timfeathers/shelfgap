@@ -1,7 +1,12 @@
 "use strict";
-// Two pages under Drives in the side panel: where space could be won back, and the saved library record.
-const drivePages = () => [["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords], ["mistakes", "Titles to fix", showMistakes]].map(([name, text, go]) =>
-  h("button", { className: "drive tool", "data-tool": name, "aria-current": S.view.name === name ? "page" : null, onclick: go }, text));
+// The pages behind the Tools button at the bottom of the side panel.
+function setUpTools() {
+  const menu = $("tools-menu"), button = $("tools");
+  button.prepend(icon("sliders"));
+  menu.replaceChildren(...[["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords], ["mistakes", "Titles to fix", showMistakes], ["credits", "About and credits", showCredits]].map(([name, text, go]) =>
+    h("button", { className: "drive", "data-tool": name, onclick: () => { menu.hidePopover(); go(); } }, text)));
+  menu.onbeforetoggle = () => { const at = button.getBoundingClientRect(); menu.style.left = `${at.left + 8}px`; menu.style.bottom = `${innerHeight - at.top + 4}px`; };
+}
 async function toolPage(name, url, draw) {
   const view = { name };
   S.view = view; S.target = null; document.body.classList.remove("show-side"); drawSide(); loadDrives();
@@ -68,7 +73,7 @@ const TVMAZE_ICON = "https://static.tvmaze.com/images/favico/mstile-144x144.png"
 function showCredits() {
   S.view = { name: "credits" }; S.target = null; document.body.classList.remove("show-side"); drawSide();
   const link = (url, text) => h("a", { href: url, target: "_blank", rel: "noopener" }, text), card = (name, ...kids) => h("section", { className: "card" }, h("h2", {}, name), ...kids);
-  $("main").replaceChildren(h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, "About Shelfgap"), h("p", { className: "soft" }, `Version ${$("about").dataset.version}. Free and open source under the MIT license, on `, link("https://github.com/timfeathers/shelfgap", "GitHub"), "."))),
+  $("main").replaceChildren(h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, "About Shelfgap"), h("p", { className: "soft" }, `Version ${$("tools").dataset.version}. Free and open source under the MIT license, on `, link("https://github.com/timfeathers/shelfgap", "GitHub"), "."))),
     h("div", { className: "scroll drive-page credits" }, h("p", {}, "Shelfgap uses information from these sources:"),
       card("TMDB", h("p", {}, h("a", { href: "https://www.themoviedb.org", target: "_blank", rel: "noopener" }, h("img", { src: TMDB_LOGO, alt: "TMDB", width: 130, referrerPolicy: "no-referrer", onerror: (e) => e.target.replaceWith("themoviedb.org") }))), h("p", {}, h("strong", {}, "This product uses the TMDB API but is not endorsed or certified by TMDB.")), h("p", { className: "soft" }, "Details and posters of titles you don't have, movie series, the movies of a person, and TMDB lists.")),
       card("JustWatch", h("p", {}, "Where titles can be streamed, rented or bought is data from ", link("https://www.justwatch.com", "JustWatch"), ", by way of TMDB.")),

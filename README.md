@@ -82,13 +82,13 @@ a week. Under **My services** you tick what you subscribe to, and can then show 
 
 ## Titles to fix
 
-**Titles to fix**, under Drives, lists what Plex didn't match, what has no poster, and what may be matched to the wrong title.
+**Titles to fix**, under **Tools** at the bottom of the side panel, lists what Plex didn't match, what has no poster, and what may be matched to the wrong title.
 For the last one Shelfgap compares the title and year in the name of the file or folder with what Plex shows. A name without
 a year isn't checked. Shelfgap changes nothing here: open the title in Plex to fix it, or choose **It's right**.
 
 ## Free up space, and the library record
 
-Both are under **Drives** in the side panel.
+Both are under **Tools** at the bottom of the side panel.
 
 **Free up space** lists extra copies, titles you have watched, and low-quality ones, and adds up their size. It only
 reports. Shelfgap never deletes a media file.

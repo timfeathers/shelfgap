@@ -234,7 +234,7 @@ const savedFor = (l) => S.saved.find((s) => same(s, l));
 // Each library keeps its own color. Icons and names say the same, so color is never the only clue.
 const HUES = [265, 28, 335, 215, 95, 300, 48, 5, 240, 130];
 const hue = (l) => (l.kind === "playlist" ? 168 : HUES[Math.max(0, S.sections.findIndex((s) => s.id === l.section)) % HUES.length]);
-const ICONS = { playlist: "M2 4h9M2 8h9M2 12h5M11 9.5l3.5 2.2-3.5 2.2z", movie: "M2 3h12v10H2zM5 3v10M11 3v10M2 8h12", show: "M2 5h12v8H2zM5 2l3 3 3-3", pin: "M8 1.8l1.9 4 4.3.5-3.2 3 .9 4.4L8 11.5l-3.9 2.2.9-4.4-3.2-3 4.3-.5z", drive: "M2 4h12v8H2zM4.5 9.5h4M11.5 9.5h.01" };
+const ICONS = { playlist: "M2 4h9M2 8h9M2 12h5M11 9.5l3.5 2.2-3.5 2.2z", movie: "M2 3h12v10H2zM5 3v10M11 3v10M2 8h12", show: "M2 5h12v8H2zM5 2l3 3 3-3", pin: "M8 1.8l1.9 4 4.3.5-3.2 3 .9 4.4L8 11.5l-3.9 2.2.9-4.4-3.2-3 4.3-.5z", sliders: "M2 5h6M12 5h2M10 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM2 11h2M8 11h6M6 9a2 2 0 1 0 0 4 2 2 0 0 0 0-4z", drive: "M2 4h12v8H2zM4.5 9.5h4M11.5 9.5h.01" };
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS("http://www.w3.org/2000/svg", "path");
   svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("class", "icon-" + name); svg.setAttribute("aria-hidden", "true"); p.setAttribute("d", ICONS[name]); svg.append(p);
@@ -291,7 +291,9 @@ function drawSide() {
   const ids = full.map((g) => g.id), anyOpen = ids.some((id) => !folded.has(id));
   $("side-fold").textContent = anyOpen ? "Fold all" : "Unfold all"; $("side-fold").disabled = !!q;
   $("side-fold").onclick = () => { for (const id of ids) setFolded(id, anyOpen); drawSide(); };
-  for (const b of document.querySelectorAll("#drives [data-tool]")) S.view.name === b.dataset.tool ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
+  let tool = false;
+  for (const b of document.querySelectorAll("#tools-menu [data-tool]")) S.view.name === b.dataset.tool ? (tool = true, b.setAttribute("aria-current", "page")) : b.removeAttribute("aria-current");
+  $("tools").classList.toggle("on", tool);
   for (const n of ["library", "import", "missing", "wanted", "trash"]) S.view.name === n ? $("nav-" + n).setAttribute("aria-current", "page") : $("nav-" + n).removeAttribute("aria-current");
 }
 
@@ -975,7 +977,7 @@ async function loadDrives() {
         h("div", { className: "drive-name" }, h("span", {}, driveName(d)), h("span", { className: used >= 95 ? "state-watch" : "soft" }, used >= 95 ? `Low space, ${used}% full` : `${used}% full`)),
         h("progress", { max: 100, value: used, "aria-label": `${d.path} is ${used}% full` }),
         h("div", { className: "drive-foot soft" }, h("span", {}, `${bytes(d.free)} free of ${bytes(d.total)}`), h("span", { className: "state-" + d.health.state }, HEALTH[d.health.state].join(" "))));
-    }), ...(open ? drivePages() : []));
+    }));
   } catch { $("drives").replaceChildren(); }
 }
 setInterval(loadDrives, 300000);
@@ -1117,7 +1119,7 @@ async function start() {
 $("nav-library").onclick = () => { S.target = null; if (S.person) leavePerson(); showLibrary(); };
 $("nav-trash").onclick = showTrash;
 $("settings").onclick = showPassword;
-$("about").onclick = showCredits;
+setUpTools();
 $("nav-import").onclick = showImport;
 $("nav-missing").onclick = () => showMissing();
 $("surprise").onclick = () => surpriseMe();
