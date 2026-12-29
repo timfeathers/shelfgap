@@ -1,0 +1,156 @@
+# Shelfgap
+
+A quick way to manage Plex playlists and collections: search the whole library as you type, filter it,
+select many titles at once, reorder by dragging or typing a position, and undo a deleted list.
+It uses Plex's own API and never opens Plex's database.
+
+![The library as posters, in dark colors](docs/library.png)
+
+It can also:
+
+- build lists from a file, a pasted top list or a TMDB list, and remember what you didn't have
+- show missing episodes, movies missing from a series, and everything you want in one place
+- fill a playlist for you by mood, genre, length and rating
+- show how full and how healthy your drives are, and where space could be won back
+- keep a weekly record of everything you own, in case a drive fails
+
+It never deletes a media file.
+
+## Install
+
+You need a Linux machine with Docker and Docker Compose 2, and a Plex server that you own. Plex can run on the same machine or another.
+
+1. Make a folder and put [compose.yaml](compose.yaml) in it.
+2. If you want to change something, copy [.env.example](.env.example) to `.env` in the same folder and edit it.
+3. In that folder, run `docker compose up -d`.
+4. Open `http://<address of the machine>:8090` and choose a password for Shelfgap.
+5. Choose **Sign in with Plex** and type the code at plex.tv/link, using the account that owns the server.
+
+Do steps 4 and 5 right away, because the first person to open a new Shelfgap chooses its password. The first read of a
+large library takes a few minutes.
+
+To update, run `docker compose pull` and then `docker compose up -d`. Your sign-in, lists and history are kept.
+
+## Settings
+
+Every setting is optional and explained in [.env.example](.env.example). After a change, run `docker compose up -d` again.
+
+- **Plex runs somewhere else:** set `PLEX_URL`.
+- **Your drives aren't mounted under `/mnt`:** set `DRIVES`, for example to `/media`. This is only used for the drive pages.
+- **You forgot the password:** set `APP_PASSWORD` to a new one.
+
+Change or remove the password with the **Password** button in Shelfgap. Shelfgap uses plain HTTP, so keep it on your home
+network and don't open its port to the internet.
+
+## Filters and people
+
+**More filters** has every filter your Plex server offers, such as actor, director, studio, age rating, resolution and
+audio language. They add up, and each can also leave titles out.
+
+Click a name in a title's details to see everything you own with that person, by role. **Movies you don't have** looks up
+the rest on TMDB, which needs a free TMDB key. Shelfgap sends TMDB the person's name and the TMDB numbers of a few movies
+you own with them, to find the right person.
+
+## Titles you don't have, and how things look
+
+Click a title you don't have, in **Still missing**, in an import or in **Movies you don't have**, to see its details from
+TMDB. This uses the same free key. Shelfgap sends TMDB the title's number or IMDb ID, or its name and year if there is
+no other way. Covers for these titles are looked up the same way as they come into view, and kept. Your browser loads the
+pictures from TMDB directly.
+
+**Rows**, **Posters** and the two size sliders sit right above the titles on every screen. The colors menu at the top has
+light, dark, and auto, which follows your computer. Each browser remembers its own choices.
+
+## Wanted
+
+**Wanted** puts everything you're missing in one list, each title once: from the lists you imported, from movie series you
+own part of, and from people you keep with **Keep in Wanted** on their page. The titles that most of them ask for come first.
+
+**Movie series** shows how much of each series you have. Press **Check my movies** once to start it. Shelfgap then sends
+TMDB the numbers of your movies, which takes about 20 minutes for 7,000 movies. After that it only looks up new movies
+when the library refreshes, and checks each series again every two weeks. This needs the free TMDB key.
+
+## Free up space, and the library record
+
+Both are under **Drives** in the side panel.
+
+**Free up space** lists extra copies, titles you have watched, and low-quality ones, and adds up their size. It only
+reports. Shelfgap never deletes a media file.
+
+**Library record** is a list of every title, episode, file and playlist, saved once a week and with **Save one now**. If a
+drive fails, **What's gone since?** compares it with your library and names what to replace. Records are kept in Shelfgap's
+data volume, so download one now and then and keep it somewhere else. They are not a copy of your media.
+
+## Importing a list
+
+Choose **Imported lists**, then paste titles, choose a CSV file (IMDb and Letterboxd exports both work), or paste a
+link to a public TMDB list. Shelfgap shows what you own, what needs a look and what's missing before it creates
+anything. It doesn't open IMDb links itself, because IMDb doesn't allow automated reading. TMDB links need a free
+TMDB key, which Shelfgap asks for once and keeps in its data volume.
+
+Shelfgap remembers the whole list you imported. Open the playlist or collection and choose **Still missing** to see what
+you don't have yet. When a missing title turns up in Plex, Shelfgap offers to add it at its place in the original order.
+A list you imported before this feature existed can be imported again: choose "Add to" and the list's name, and only
+the missing titles are new.
+
+A list imported from a TMDB link is read again once a day, or when you press **Check TMDB now** on
+the list. New titles go to **Still missing**, or are offered to add if you have them, and **What changed on TMDB** shows the
+changes. Shelfgap doesn't change the list in Plex by itself.
+
+## Surprise me
+
+**Surprise me** in the side panel fills a playlist with movies, TV episodes or both from your own library. Choose moods or
+genres, a rating, how much to pick, and any of Plex's filters, such as an actor or an age rating. Keep the picks you like
+and roll the rest again. Save your choices as a recipe to use them another day, or to refill the same playlist.
+
+It picks by chance from what Plex knows about your titles. Nothing is looked up online.
+
+## Missing episodes
+
+After each refresh, Shelfgap compares your episodes with [TVmaze](https://www.tvmaze.com)'s free guide (CC BY-SA). It
+lists everything you're missing, and you can narrow it to a period, to episodes after your last one, or to gaps. The first
+check looks up every show and takes roughly 30 minutes for 1,000 shows. Later checks only fetch shows that changed. Shelfgap sends TVmaze each show's
+public ID, or its title and nothing else. With `SYNC_HOURS=0` it only checks when you press Check now.
+
+## Drives
+
+Click a drive in the side panel for its health, what uses the space, how fast it fills and its largest titles.
+
+Each drive's own health report needs administrator access to the drives, so that is an optional add-on in a second
+container. Put `COMPOSE_PROFILES=health` in `.env` and run `docker compose up -d`. The add-on asks each drive for its
+report once an hour, has no network access, and passes the answers to Shelfgap. Shelfgap itself gets no access to
+the drives. To turn it off, run `docker compose rm -sf health` and remove the line.
+
+Some USB cases don't pass the health report on. Linux blocks it for Seagate's USB drives, because the request makes some of
+them crash. Shelfgap then shows the file system errors that Linux has seen.
+
+## Good to know
+
+- Click a movie, show or episode to see its description, cast, files and, for a show, its seasons.
+- A playlist holds episodes, so adding a show adds its episodes. Collections hold whole shows.
+- A collection holds titles from one library.
+- The side panel folds by section and remembers it. Point at a list and click its star to pin it to the top. Drag the panel edge to change its width.
+- Smart lists can be renamed or deleted, but Plex picks their titles. Deleting one can't be undone.
+- A restored list gets its titles, order, name and description back, but not a custom poster.
+- The Plex sign-in, the password (as a hash) and your saved lists are in the `shelfgap-data` Docker volume.
+- To uninstall: `docker compose --profile health down`, and add `-v` to delete the saved data too.
+
+## What Shelfgap sends out
+
+There are no accounts, ads or usage statistics. Shelfgap talks to your Plex server, to plex.tv when you sign in, to TVmaze
+for the episode guide, and to TMDB once you give it a key. The sections above say what each of them gets.
+
+## Working on Shelfgap
+
+`sudo ./install.sh` builds the image from this folder and starts it. `./update.sh` gets the newest code on your own computer,
+copies it to your server over SSH and runs `install.sh` there.
+
+Run the tests with `pip install -r requirements.txt pytest` and `PYTHONPATH=. pytest`. Most need a throwaway Plex server
+and are skipped without one: set `PLEX_TEST_URL`, and never point it at your own library.
+
+Pushing a tag such as `v1.0.0` builds the image and publishes it.
+
+## License and credits
+
+[MIT](LICENSE). Episode data comes from [TVmaze](https://www.tvmaze.com) under CC BY-SA. This product uses the TMDB API but
+is not endorsed or certified by TMDB. Shelfgap is not made by or connected to Plex.

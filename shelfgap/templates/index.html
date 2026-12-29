@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shelfgap</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231d6b5f'/><path d='M8 10h10M8 16h10M8 22h6' stroke='white' stroke-width='3' stroke-linecap='round'/><path d='M21 16l6 4-6 4z' fill='white'/></svg>">
+<script src="{{ url_for('static', filename='theme.js') }}?v={{ version }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+</head>
+<body>
+<header>
+  <button id="menu" class="icon" aria-label="Show playlists and collections">☰</button>
+  <strong class="brand" title="Version {{ release }}">Shelfgap</strong>
+  <button id="nav-library" class="nav">Library</button>
+  <button id="nav-import" class="nav">Imported lists</button>
+  <button id="nav-missing" class="nav">Missing episodes</button>
+  <button id="nav-wanted" class="nav">Wanted</button>
+  <button id="nav-trash" class="nav">Recently deleted</button>
+  <span class="grow"></span>
+  <span id="sync" role="status"></span>
+  <button id="refresh">Refresh library</button>
+  <select id="theme" aria-label="Colors" title="Colors. Auto matches your computer."><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Auto</option></select>
+  <button id="settings" class="nav">Password</button>
+</header>
+<div id="layout">
+  <aside id="side">
+    <div class="side-top">
+      <input id="side-find" type="search" placeholder="Find a list" aria-label="Find a playlist or collection">
+      <button id="new-list" class="primary">New</button>
+    </div>
+    <div class="side-tools">
+      <select id="side-sort" aria-label="Sort lists">
+        <option value="name">By name</option>
+        <option value="changed">Recently changed</option>
+        <option value="count">Longest first</option>
+        <option value="ready">Ready to add first</option>
+      </select>
+      <button id="surprise" class="quiet">Surprise me</button>
+      <button id="side-fold" class="quiet"></button>
+    </div>
+    <nav id="lists" aria-label="Playlists and collections"></nav>
+    <section id="drives" aria-label="Drive space"></section>
+  </aside>
+  <div id="grip" role="separator" aria-orientation="vertical" aria-label="Width of the side panel" tabindex="0"></div>
+  <main id="main"></main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dialog"></dialog>
+<noscript>Shelfgap needs JavaScript.</noscript>
+<script src="{{ url_for('static', filename='look.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='explore.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='wanted.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='tools.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='surprise.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v={{ version }}"></script>
+</body>
+</html>

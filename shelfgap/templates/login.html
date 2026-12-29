@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shelfgap</title>
+<script src="{{ url_for('static', filename='theme.js') }}?v={{ version }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+</head>
+<body class="login">
+<form id="form" class="card" data-new="{{ 'yes' if new else '' }}">
+  <h1>Shelfgap</h1>
+  {% if new %}
+  <p>Choose a password for Shelfgap. Anyone who opens this page on your network will need it.</p>
+  {% endif %}
+  <label>Password <input id="password" type="password" required {% if new %}minlength="8" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %} autofocus></label>
+  {% if new %}
+  <label>Password again <input id="again" type="password" required autocomplete="new-password"></label>
+  {% endif %}
+  <p id="error" class="error" role="alert"></p>
+  <button class="primary">{{ 'Set password' if new else 'Open Shelfgap' }}</button>
+  {% if new %}<button type="button" id="skip" class="quiet">Go without a password</button>{% endif %}
+</form>
+<script src="{{ url_for('static', filename='login.js') }}?v={{ version }}"></script>
+</body>
+</html>

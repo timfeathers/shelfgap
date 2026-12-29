@@ -1,0 +1,54 @@
+# Shelfgap. Settings go in a file named .env next to this one; .env.example lists them all.
+name: shelfgap
+services:
+  shelfgap:
+    image: ghcr.io/timfeathers/shelfgap:${VERSION:-latest}
+    container_name: shelfgap
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8090}:8090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      PLEX_URL: ${PLEX_URL:-http://host.docker.internal:32400}
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      SYNC_HOURS: ${SYNC_HOURS:-6}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - shelfgap-data:/data
+      - shelfgap-health:/health:ro
+      # Lets Shelfgap see how full your drives are. Read-only: it can't change a file there.
+      - type: bind
+        source: ${DRIVES:-/mnt}
+        target: /drives${DRIVES:-/mnt}
+        read_only: true
+        bind:
+          propagation: ${DRIVES_PROPAGATION:-rslave}
+
+  # Optional: reads each drive's own health report once an hour. COMPOSE_PROFILES=health turns it on.
+  # It needs administrator access to the drives, so it is separate from the app and has no network.
+  health:
+    profiles: [health]
+    image: ghcr.io/timfeathers/shelfgap:${VERSION:-latest}
+    container_name: shelfgap-health
+    restart: unless-stopped
+    command: ["python", "-I", "/app/shelfgap/health.py", "/health"]
+    init: true
+    user: "0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [SYS_RAWIO, SYS_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    device_cgroup_rules: ["b *:* rw"]
+    healthcheck:
+      disable: true
+    volumes:
+      - /dev:/dev
+      - shelfgap-health:/health
+
+volumes:
+  shelfgap-data:
+    name: shelfgap-data
+  shelfgap-health:
+    name: shelfgap-health

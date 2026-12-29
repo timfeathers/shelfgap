@@ -1,0 +1,945 @@
+"""Shelfgap: a quick way to manage Plex playlists and collections."""
+import datetime
+import gzip
+import json
+import os
+import re
+import threading
+import time
+import uuid
+
+from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, session
+
+from . import episodes as eps
+from . import drives as disks
+from . import __version__
+from . import cleanup, importer, people, records, saved, titles, wanted
+from .auth import Auth
+from .filters import Filters
+from .plex import PinSignIn, Plex, PlexError, SignInNeeded
+from .store import Store
+
+KINDS = ("playlist", "collection")
+
+
+def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
+    app = Flask(__name__)
+    app.tvmaze = eps.TVmaze()
+    app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+    data_dir = data or os.environ.get("DATA_DIR", "/data")
+    store = Store(data_dir)
+    url = (url or os.environ.get("PLEX_URL") or "http://localhost:32400").rstrip("/")
+    env_token = token if token is not None else os.environ.get("PLEX_TOKEN", "")
+    auth = Auth(store, password if password is not None else os.environ.get("APP_PASSWORD") or None)
+    app.secret_key = auth.secret
+    app.config.update(SESSION_COOKIE_NAME="shelfgap", SESSION_COOKIE_SAMESITE="Lax",
+                      PERMANENT_SESSION_LIFETIME=datetime.timedelta(days=90))
+    hours = float(sync_hours if sync_hours is not None else os.environ.get("SYNC_HOURS", 6))
+    client_id = store.get("client_id")
+    if not client_id:
+        client_id = str(uuid.uuid4())
+        store.set("client_id", client_id)
+    pin = PinSignIn(client_id)
+    state = {"plex": None, "running": False, "read": 0, "error": None}
+    connect_lock, sync_lock, write_lock = threading.Lock(), threading.Lock(), threading.Lock()
+
+    def plex():
+        with connect_lock:
+            if state["plex"] is None:
+                state["plex"] = Plex(url, env_token or store.get("token"), client_id)
+            return state["plex"]
+
+    # --- keeping the local copy fresh -------------------------------------
+
+    def sync():
+        if not sync_lock.acquire(blocking=False):
+            return
+        state.update(running=True, read=0, error=None)
+        try:
+            sections, items, files = plex().read_library(lambda n: state.update(read=n))
+            store.replace_library(sections, items)
+            store.replace_files("movie", files)
+            recheck_lists()
+            store.set("files_read", int(time.time()))
+            if hours > 0:
+                start_check()
+                if store.get("series_checked"):  # only once someone has asked for it
+                    start_series()
+        except PlexError as e:
+            state["error"] = str(e)
+        except Exception as e:  # keep the background thread alive, and show the reason
+            app.logger.exception("Library refresh failed")
+            state["error"] = f"Refresh failed: {type(e).__name__}"
+        finally:
+            state["running"] = False
+            sync_lock.release()
+
+    def recheck_lists(only=None):
+        """Read followed TMDB lists again, at most once a day unless asked. This changes what is missing, never a list in Plex."""
+        now = int(time.time())
+        for (kind, key), s in store.sources().items():
+            if only != (kind, key) and (only or now - s["at"] < 86400):
+                continue
+            try:
+                entries = importer.tmdb_list(s["tmdb"], store.get("tmdb_key"))[1]
+            except (importer.NeedKey, ValueError, PlexError) as e:
+                if only:
+                    raise ValueError(str(e) or "TMDB didn't accept the saved key.")
+                continue
+            with write_lock:
+                old = store.saved_get(kind, key)
+                if not old or not entries:  # an empty answer is more likely a hiccup than an empty list
+                    continue
+                rows, added, left = saved.follow(old["rows"], entries, s["tmdb"])
+                store.saved_put(kind, key, old["name"], old["section"], rows)
+                names = lambda rs: [f"{r['title']} ({r['year']})" if r["year"] else r["title"] for r in rs][:200]  # noqa: E731
+                store.set_source(kind, key, s["tmdb"], now, ([{"at": now, "added": names(added), "left": names(left)}] if added or left else []) + s["news"][:19])
+
+    # --- missing episodes, which run after each refresh of the library -----
+
+    guide_state = {"running": False, "done": 0, "total": 0, "error": None, "report": None}
+    guide_lock = threading.Lock()
+
+    def check_episodes():
+        if not guide_lock.acquire(blocking=False):
+            return
+        guide_state.update(running=True, done=0, total=0, error=None)
+        try:
+            owned, files = plex().read_episodes()
+            store.replace_owned(owned)
+            store.replace_files("show", files)
+            store.set("episode_files_read", int(time.time()))
+            guide_state["report"] = None
+            if hours > 0 and time.time() - next((r["made"] for r in records.listing(records_dir)), 0) > records.EVERY:
+                try:
+                    make_record()
+                except Exception:  # the episode check doesn't depend on it
+                    app.logger.exception("Saving the library record failed")
+            eps.refresh(store, app.tvmaze, lambda done, total: guide_state.update(done=done, total=total))
+        except (PlexError, eps.GuideError) as e:
+            guide_state["error"] = str(e)
+        except Exception as e:
+            app.logger.exception("Episode check failed")
+            guide_state["error"] = f"The check failed: {type(e).__name__}"
+        finally:
+            guide_state.update(running=False, report=None)
+            guide_lock.release()
+
+    # --- the library record, made once a week ------------------------------
+
+    records_dir = os.path.join(data_dir, "records")
+    record_lock = threading.Lock()
+
+    def make_record():
+        with record_lock:
+            p = plex()
+            return records.make(store, [{"title": x["title"], "kind": x["kind"], "items": [{**r, "title": f"{r['sub']} · {r['title']}" if r["sub"] else r["title"]} for r in p.rows(x["kind"], x["key"])]} for x in p.lists()], records_dir)
+
+    def start_check():
+        if not guide_state["running"]:
+            guide_state["running"] = True
+            threading.Thread(target=check_episodes, daemon=True).start()
+
+    # --- movies missing from a series, and followed people -----------------
+
+    series_state = {"running": False, "done": 0, "total": 0, "error": None}
+
+    def check_series():
+        try:
+            wanted.refresh(store, store.get("tmdb_key"), lambda done, total: series_state.update(done=done, total=total))
+        except importer.NeedKey:
+            series_state["error"] = "TMDB didn't accept the saved key."
+        except PlexError as e:
+            series_state["error"] = str(e)
+        except Exception as e:
+            app.logger.exception("Series check failed")
+            series_state["error"] = f"The check failed: {type(e).__name__}"
+        finally:
+            series_state["running"] = False
+
+    def start_series():
+        with connect_lock:
+            if series_state["running"]:
+                return
+            series_state.update(running=True, done=0, total=0, error=None)
+        threading.Thread(target=check_series, daemon=True).start()
+
+    def start_sync():
+        if not state["running"]:
+            state["running"] = True
+            threading.Thread(target=sync, daemon=True).start()
+
+    # --- drives ------------------------------------------------------------
+
+    health_dir = os.environ.get("HEALTH_DIR", "/health")
+
+    def look_at_drives(log=False):
+        """Every drive with its hardware and health. Reads a few small files, so it is cheap."""
+        try:
+            folders = plex().folders()
+        except PlexError:
+            folders = []
+        rows, now = disks.drives(data_dir, folders), int(time.time())
+        for r in rows:
+            hw = disks.hardware(r.pop("dev"))
+            past = [x for x in store.drive_log(r["path"]) if x["bad"] is not None and now - x["at"] < 92 * 86400]
+            r["hardware"] = hw
+            r["health"] = disks.health(hw, disks.health_file(health_dir, hw.get("disk")), past[0] if past else None)
+            if log:
+                store.log_drive(time.strftime("%Y-%m-%d"), r["path"], now, r["used"], r["total"],
+                                r["health"]["temperature"], r["health"]["bad"], r["health"]["wear"])
+        return rows
+
+    def keep_fresh():
+        while True:
+            try:
+                look_at_drives(log=True)
+            except Exception:
+                app.logger.exception("Looking at the drives failed")
+            if time.time() - int(store.get("synced", 0)) > hours * 3600 or not store.get("files_read"):
+                sync()
+            time.sleep(300)
+
+    if hours > 0:
+        threading.Thread(target=keep_fresh, daemon=True).start()
+
+    # --- guards and errors ------------------------------------------------
+
+    @app.before_request
+    def guard():
+        if request.path == "/healthz":
+            return None
+        if request.endpoint not in ("static", "login_page", "login") and not auth.allowed(session) \
+                and not (request.endpoint == "set_password" and auth.state() == "new"):
+            if request.path.startswith("/api/") or request.method != "GET":
+                return jsonify(error="Enter your Shelfgap password again.", login=True), 401
+            return redirect("/login")
+        # Other websites can't set this header, so they can't make changes through your browser.
+        if request.method not in ("GET", "HEAD") and request.headers.get("X-Shelfgap") != "1":
+            return jsonify(error="Missing X-Shelfgap header"), 403
+        return None
+
+    @app.errorhandler(PlexError)
+    def plex_error(e):
+        if isinstance(e, SignInNeeded):
+            state["plex"] = None
+        return jsonify(error=str(e)), 502
+
+    @app.errorhandler(ValueError)
+    def bad_value(e):
+        return jsonify(error=str(e)), 400
+
+    @app.errorhandler(500)
+    def crashed(e):
+        return jsonify(error="Something went wrong in Shelfgap. The container log has the details."), 500
+
+    def body():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            raise ValueError("Expected JSON")
+        return data
+
+    def ints(values):
+        if not isinstance(values, list) or not all(type(v) is int for v in values):
+            raise ValueError("Expected a list of ids")
+        return list(dict.fromkeys(values))
+
+    def title_of(data):
+        title = str(data.get("title") or "").strip()
+        if not title:
+            raise ValueError("Give it a name first.")
+        return title
+
+    def check_kind(kind):
+        if kind not in KINDS:
+            raise ValueError("Unknown kind")
+
+    def known(keys):
+        """key -> (type, section) for titles in the local copy."""
+        wanted, out = set(keys), {}
+        with store.db() as db:
+            for r in db.execute("SELECT key,type,section FROM items"):
+                if r["key"] in wanted:
+                    out[r["key"]] = (r["type"], r["section"])
+        return out
+
+    def usable(kind, keys, section=None, subtype=None):
+        """Drop what doesn't fit the list, and turn shows into episodes for playlists."""
+        info = known(keys)
+        if kind == "playlist":
+            return plex().expand([(k, info.get(k, ("episode",))[0]) for k in keys]), 0
+        fits = [k for k in keys if info.get(k) == (subtype, section)]
+        return fits, len(keys) - len(fits)
+
+    # --- pages and status --------------------------------------------------
+
+    def version():
+        return int(max(os.path.getmtime(os.path.join(app.static_folder, f)) for f in os.listdir(app.static_folder)))
+
+    @app.get("/")
+    def index():
+        return render_template("index.html", version=version(), release=__version__)
+
+    @app.get("/login")
+    def login_page():
+        if auth.allowed(session):
+            return redirect("/")
+        return render_template("login.html", version=version(), new=auth.state() == "new")
+
+    def remember():
+        session.clear()
+        session.permanent = True
+        session["stamp"] = auth.stamp()
+
+    @app.post("/api/login")
+    def login():
+        if auth.state() not in ("fixed", "set"):
+            raise ValueError("Reload this page.")
+        auth.check(str(body().get("password") or ""), request.remote_addr)
+        remember()
+        return jsonify(ok=True)
+
+    @app.post("/api/logout")
+    def logout():
+        session.clear()
+        return jsonify(ok=True)
+
+    @app.post("/api/password")
+    def set_password():
+        """The first password, or a new one. Changing it asks for the current one."""
+        data = body()
+        with write_lock:
+            if auth.state() == "fixed":
+                raise ValueError("The password is set by APP_PASSWORD in your settings file. Change it there.")
+            if auth.state() == "set":
+                auth.check(str(data.get("current") or ""), request.remote_addr)
+            auth.choose(str(data.get("password") or ""))
+        remember()
+        return jsonify(ok=True)
+
+    @app.get("/healthz")
+    def healthz():
+        return "ok"
+
+    @app.get("/api/status")
+    def status():
+        error = None
+        try:
+            name = plex().name
+        except PlexError as e:
+            name, error = None, str(e)
+        return jsonify(server=name, error=error, signed_in=bool(env_token or store.get("token")),
+                       syncing=state["running"], read=state["read"], sync_error=state["error"],
+                       synced=int(store.get("synced", 0)), count=store.count(), password=auth.state())
+
+    @app.post("/api/sync")
+    def sync_now():
+        start_sync()
+        return jsonify(ok=True)
+
+    def need_setup():
+        try:
+            plex()
+        except PlexError:
+            return
+        raise ValueError("Shelfgap is already connected to Plex.")
+
+    @app.post("/api/signin")
+    def signin():
+        need_setup()
+        return jsonify(code=pin.start())
+
+    @app.get("/api/signin")
+    def signin_check():
+        need_setup()
+        found = pin.token()
+        if not found:
+            return jsonify(done=False)
+        connected = Plex(url, found, client_id)  # raises if this account doesn't own the server
+        store.set("token", found)
+        with connect_lock:
+            state["plex"] = connected
+        start_sync()
+        return jsonify(done=True)
+
+    # --- library -----------------------------------------------------------
+
+    @app.get("/api/library")
+    def library():
+        tag = store.get("synced", "0")
+        if tag in request.if_none_match:
+            return Response(status=304, headers={"ETag": f'"{tag}"'})
+        raw = gzip.compress(json.dumps(store.library(), separators=(",", ":")).encode(), 5)
+        return Response(raw, mimetype="application/json", headers={
+            "Content-Encoding": "gzip", "ETag": f'"{tag}"', "Cache-Control": "private, no-cache"})
+
+    @app.get("/api/shows/<int:key>/episodes")
+    def episodes(key):
+        return jsonify(seasons=plex().seasons(key))
+
+    # --- filters and people --------------------------------------------------
+
+    asked = {"stamp": None, "filters": None}
+
+    def filters():
+        # Answers are kept for ten minutes at most, or until the library is read again.
+        stamp = (id(plex()), store.get("synced"), int(time.time() // 600))
+        if asked["stamp"] != stamp:
+            asked.update(filters=Filters(plex()), stamp=stamp)
+        return asked["filters"]
+
+    @app.after_request
+    def forget(response):
+        if request.method != "GET" and request.path.startswith(("/api/lists", "/api/trash")):
+            asked["stamp"] = None  # collections are a filter too
+        return response
+
+    @app.get("/api/filters")
+    def filter_fields():
+        return jsonify(fields=filters().fields())
+
+    @app.get("/api/filters/<name>")
+    def filter_values(name):
+        return jsonify(filters().suggest(name, request.args.get("q", "").strip()[:100]))
+
+    @app.post("/api/filter")
+    def filter_titles():
+        conditions = body().get("conditions")
+        if not isinstance(conditions, list) or len(conditions) > 30 or not all(isinstance(c, dict) for c in conditions):
+            raise ValueError("Expected a list of filters")
+        wanted, unwanted = filters().find(conditions)
+        return jsonify(keys=None if wanted is None else sorted(wanted), without=sorted(unwanted))
+
+    @app.post("/api/person")
+    def person():
+        data = body()
+        known = [(str(k[0]), str(k[1])) for k in data.get("known") or [] if isinstance(k, list) and len(k) == 2]
+        return jsonify(roles=filters().person(str(data.get("name") or "")[:200], known))
+
+    @app.post("/api/person/missing")
+    def person_missing():
+        data = body()
+        if data.get("tmdb_key"):
+            store.set("tmdb_key", str(data["tmdb_key"]).strip())
+        keys, items = set(ints(data.get("keys"))), store.for_matching()
+        try:
+            found = people.filmography(str(data.get("name") or "")[:200], [i for i in items if i["key"] in keys], items, store.get("tmdb_key"))
+            return jsonify(**found, followed=any(p["id"] == found.get("person") for p in store.followed()))
+        except importer.NeedKey:
+            return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
+
+    def wanted_ref(data):
+        text = lambda name: str(data.get(name) or "")[:300]
+        imdb, tmdb, year = importer.IMDB_ID.fullmatch(text("imdb")), text("tmdb"), text("year")
+        return importer._entry(text("title"), int(year) if re.fullmatch(r"\d{4}", year) else None, imdb and imdb[0],
+                               tmdb if re.fullmatch(r"\d{1,12}", tmdb) else None, text("kind") or None, text("original"))
+
+    @app.post("/api/covers")
+    def wanted_covers():
+        refs = body().get("titles")
+        if not isinstance(refs, list) or len(refs) > 12 or not all(isinstance(r, dict) for r in refs):
+            raise ValueError("Expected up to 12 titles")
+        try:
+            found, stopped = titles.covers([wanted_ref(r) for r in refs], store, store.get("tmdb_key"))
+        except importer.NeedKey:
+            found, stopped = [None] * len(refs), True
+        return jsonify(covers=found, stopped=stopped)
+
+    @app.post("/api/title")
+    def wanted_title():
+        data = body()
+        if data.get("tmdb_key"):
+            store.set("tmdb_key", str(data["tmdb_key"]).strip())
+        try:
+            return jsonify(titles.look_up(wanted_ref(data), store.for_matching(), store.get("tmdb_key")))
+        except importer.NeedKey:
+            return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
+
+    @app.get("/api/details/<int:key>")
+    def details(key):
+        out = plex().details(key)
+        if out["type"] == "movie":
+            out["series"] = next(iter(wanted.series(store, of=key)), None)
+        if out["type"] == "show" and not guide_state["running"]:
+            report = guide_state["report"]
+            if report is None:
+                report = guide_state["report"] = eps.report(store)
+            out["missing"] = next((s for s in report["shows"] if s["key"] == key), None)
+        return jsonify(out)
+
+    @app.get("/api/seasons/<int:key>")
+    def season(key):
+        return jsonify(episodes=plex().season(key))
+
+    @app.get("/thumb/<int:key>")
+    def thumb(key):
+        shapes = {"large": (400, 600, "thumb"), "wide": (640, 360, "thumb"), "art": (960, 540, "art")}
+        r = plex().thumb(key, *shapes.get(request.args.get("size"), (120, 180, "thumb")))
+        if not r.ok or not r.headers.get("Content-Type", "").startswith("image/"):
+            return Response(status=404, headers={"Cache-Control": "private, max-age=3600"})
+        return Response(r.content, mimetype=r.headers["Content-Type"],
+                        headers={"Cache-Control": "private, max-age=604800"})
+
+    @app.get("/api/drives")
+    def show_drives():
+        return jsonify(drives=look_at_drives())
+
+    @app.get("/api/drive")
+    def show_drive():
+        rows = look_at_drives()
+        drive = next((r for r in rows if r["path"] == request.args.get("path")), None)
+        if not drive:
+            return jsonify(error="That drive isn't connected any more."), 404
+        found, log = disks.contents(rows, drive["path"], store.files()), store.drive_log(drive["path"])
+        return jsonify({**drive, **found, "pace": disks.pace(log, found), "log": log[-400:],
+                        "reading": not store.get("episode_files_read")})
+
+    @app.get("/api/cleanup")
+    def show_cleanup():
+        return jsonify(**cleanup.report(store.for_matching(), store.files()), reading=not store.get("episode_files_read"))
+
+    @app.get("/api/records")
+    def show_records():
+        return jsonify(records=records.listing(records_dir), reading=not store.get("episode_files_read"))
+
+    @app.post("/api/records")
+    def record_now():
+        if not store.get("episode_files_read"):
+            raise ValueError("Shelfgap is still reading your files from Plex. Try again in a few minutes.")
+        return jsonify(name=make_record())
+
+    def record(name):
+        path = records.path_of(records_dir, name)
+        if not path:
+            raise ValueError("That record isn't there any more.")
+        return path
+
+    @app.get("/api/records/<name>/download")
+    def download_record(name):
+        return send_file(os.path.abspath(record(name)), "application/zip", as_attachment=True, download_name=f"shelfgap-{name}.zip")
+
+    @app.get("/api/records/<name>/gone")
+    def record_gone(name):
+        return jsonify(records.gone(store, record(name)))
+
+    @app.get("/api/missing")
+    def missing():
+        if guide_state["running"]:
+            return jsonify(running=True, done=guide_state["done"], total=guide_state["total"])
+        found = guide_state["report"]
+        if found is None:
+            found = guide_state["report"] = eps.report(store)
+        return jsonify(running=False, error=guide_state["error"], checked=int(store.get("guide_checked", 0)), **found)
+
+    @app.post("/api/missing/check")
+    def check_now():
+        start_check()
+        return jsonify(ok=True)
+
+    @app.post("/api/missing/ignore")
+    def ignore():
+        data = body()
+        if type(data.get("key")) is not int:
+            raise ValueError("Expected a show")
+        store.set_ignored(data["key"], bool(data.get("ignored")))
+        guide_state["report"] = None
+        return jsonify(ok=True)
+
+    def wanted_state():
+        return {**series_state, "checked": int(store.get("series_checked", 0)), "need_key": not store.get("tmdb_key")}
+
+    @app.get("/api/series")
+    def show_series():
+        return jsonify(**wanted_state(), series=wanted.series(store))
+
+    @app.get("/api/series/state")
+    def show_series_state():
+        return jsonify(wanted_state())
+
+    @app.get("/api/wanted")
+    def show_wanted():
+        return jsonify(**wanted_state(), titles=wanted.everything(store))
+
+    @app.post("/api/series/check")
+    def check_series_now():
+        data = body()
+        if data.get("tmdb_key"):
+            try:  # say at once if the key is wrong, and only keep a good one
+                importer.tmdb_get("configuration", str(data["tmdb_key"]).strip())
+            except importer.NeedKey:
+                return jsonify(need_key=True, refused=True)
+            store.set("tmdb_key", str(data["tmdb_key"]).strip())
+        if not store.get("tmdb_key"):
+            return jsonify(need_key=True, refused=False)
+        start_series()
+        return jsonify(ok=True)
+
+    @app.post("/api/unwanted")
+    def set_unwanted():
+        data = body()
+        marks = data.get("marks")
+        if not isinstance(marks, list) or not 0 < len(marks) <= 5 or not all(isinstance(m, str) and 0 < len(m) <= 600 for m in marks):
+            raise ValueError("Expected a title")
+        store.set_unwanted(marks, bool(data.get("on")))
+        return jsonify(ok=True)
+
+    @app.post("/api/person/follow")
+    def follow():
+        data = body()
+        if type(data.get("id")) is not int:
+            raise ValueError("Expected a person")
+        if data.get("on"):
+            try:
+                films = people.credits(data["id"], store.get("tmdb_key"))
+            except importer.NeedKey:
+                return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
+            store.follow(data["id"], str(data.get("name") or "")[:200], [f for f in films if f["main"]], int(time.time()))
+        else:
+            store.unfollow(data["id"])
+        return jsonify(ok=True)
+
+    # --- importing lists ---------------------------------------------------
+
+    @app.post("/api/import")
+    def import_list():
+        data = body()
+        text, name = str(data.get("text") or ""), ""
+        if data.get("tmdb_key"):
+            store.set("tmdb_key", str(data["tmdb_key"]).strip())
+        where = importer.link(text)
+        if where and where[0] == "other":
+            raise ValueError(f"Shelfgap can't read {where[1]} from a link. Open the page, select and copy the list, "
+                             "and paste it here, or choose a CSV file that the site exported.")
+        if where:
+            try:
+                name, entries = importer.tmdb_list(where[1], store.get("tmdb_key"))
+            except importer.NeedKey:
+                return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
+        else:
+            entries = importer.parse(text)
+        if not entries:
+            raise ValueError("No titles found. Paste one title per line, or choose a CSV file.")
+        return jsonify(name=name, source=where and where[1], entries=importer.match(entries, store.for_matching()))
+
+    # --- what imported lists still need -------------------------------------
+
+    def settle(kind, key, keys):
+        """Tick off saved titles that were just added to the list some other way."""
+        old = store.saved_get(kind, key)
+        if not old:
+            return
+        changed = False
+        for m in saved.check(old["rows"], store.for_matching(), old["section"])[1]:
+            hit = [k for k in m["keys"] if k in keys] if m["sure"] else []
+            if hit:
+                old["rows"][m["n"]]["got"] = hit[0]
+                changed = True
+        if changed:
+            store.saved_put(kind, key, old["name"], old["section"], old["rows"])
+
+    def saved_list(kind, key):
+        check_kind(kind)
+        old = store.saved_get(kind, key)
+        if not old:
+            raise ValueError("Shelfgap has no imported list saved for this.")
+        return old
+
+    @app.get("/api/saved")
+    def saved_lists():
+        items, out = store.for_matching(), []
+        for s in store.saved_all():
+            have, todo = saved.check(s["rows"], items, s["section"])
+            todo = [t for t in todo if not t["skip"]]
+            out.append({"kind": s["kind"], "key": s["key"], "name": s["name"], "have": have,
+                        "total": have + len(todo), "ready": sum(t["sure"] for t in todo)})
+        return jsonify(saved=out)
+
+    @app.get("/api/saved/<kind>/<int:key>")
+    def saved_show(kind, key):
+        old = saved_list(kind, key)
+        have, todo = saved.check(old["rows"], store.for_matching(), old["section"])
+        return jsonify(have=have, todo=todo, source=store.sources().get((kind, key)))
+
+    @app.post("/api/saved/<kind>/<int:key>")
+    def saved_save(kind, key):
+        check_kind(kind)
+        rows, source = saved.clean(body().get("rows")), body().get("source")
+        if type(source) is int:
+            for r in rows:
+                r["src"] = source
+        with write_lock:
+            meta = plex().meta(kind, key)
+            old = store.saved_get(kind, key)
+            store.saved_put(kind, key, meta["title"], meta.get("section"), saved.merge(old["rows"] if old else [], rows))
+            if type(source) is int:
+                store.set_source(kind, key, source, int(time.time()), [])
+        return jsonify(ok=True)
+
+    @app.delete("/api/saved/<kind>/<int:key>")
+    def saved_forget(kind, key):
+        check_kind(kind)
+        store.saved_drop(kind, key)
+        return jsonify(ok=True)
+
+    @app.post("/api/saved/<kind>/<int:key>/recheck")
+    def saved_recheck(kind, key):
+        check_kind(kind)
+        recheck_lists((kind, key))
+        return jsonify(ok=True)
+
+    @app.post("/api/saved/<kind>/<int:key>/unfollow")
+    def saved_unfollow(kind, key):
+        check_kind(kind)
+        store.set_source(kind, key, None, 0, [])
+        return jsonify(ok=True)
+
+    @app.post("/api/saved/<kind>/<int:key>/skip")
+    def saved_skip(kind, key):
+        data = body()
+        with write_lock:
+            old = saved_list(kind, key)
+            n = data.get("n")
+            if type(n) is not int or not 0 <= n < len(old["rows"]):
+                raise ValueError("Expected a title")
+            old["rows"][n]["skip"] = bool(data.get("skip"))
+            store.saved_put(kind, key, old["name"], old["section"], old["rows"])
+        return jsonify(ok=True)
+
+    @app.post("/api/saved/<kind>/<int:key>/add")
+    def saved_add(kind, key):
+        """Add titles that turned up in Plex, each at its place in the original list."""
+        picks = body().get("picks")
+        if not isinstance(picks, list) or not all(
+                isinstance(p, dict) and type(p.get("n")) is int and type(p.get("key")) is int for p in picks):
+            raise ValueError("Expected titles")
+        with write_lock:
+            old, api = saved_list(kind, key), plex()
+            rows, info = old["rows"], known([p["key"] for p in picks])
+            picks = sorted((p for p in picks if 0 <= p["n"] < len(rows) and p["key"] in info), key=lambda p: p["n"])
+            meta = api.meta(kind, key)
+            fits, skipped = usable(kind, [p["key"] for p in picks], meta.get("section"), meta.get("subtype"))
+            added = api.add(kind, key, fits)
+            for p in picks:
+                if kind == "playlist" or info[p["key"]] == (meta.get("subtype"), meta.get("section")):
+                    rows[p["n"]].update(got=p["key"], skip=False)
+            store.saved_put(kind, key, old["name"], old["section"], rows)
+            if kind == "playlist" or meta.get("sort") == 2:
+                place(kind, key, rows, [p for p in picks if info[p["key"]][0] == "movie" or kind == "collection"])
+        return jsonify(added=added, already=len(fits) - added, skipped=skipped)
+
+    def place(kind, key, rows, picks):
+        order = [(r["key"], r["entry"]) for r in plex().rows(kind, key)]
+        entry = dict(order)
+        for p in picks:
+            above = [k for k in saved.before(rows, p["n"]) if k in entry and k != p["key"]]
+            if p["key"] not in entry:
+                continue
+            if above:
+                plex().move(kind, key, entry[p["key"]], entry[above[0]])
+            elif any(r["got"] in entry for r in rows[p["n"] + 1:] if r["got"]):
+                plex().move(kind, key, entry[p["key"]])
+
+    # --- playlists and collections -----------------------------------------
+
+    @app.get("/api/lists")
+    def lists():
+        pins = read_pins()
+        return jsonify(lists=[{**x, "pinned": [x["kind"], x["key"]] in pins} for x in plex().lists()])
+
+    def read_pins():
+        return json.loads(store.get("pins", "[]"))
+
+    def set_pin(kind, key, on):
+        pins = [p for p in read_pins() if p != [kind, key]]
+        store.set("pins", json.dumps(pins + [[kind, key]] if on else pins))
+
+    @app.post("/api/lists/<kind>/<int:key>/pin")
+    def pin_list(kind, key):
+        check_kind(kind)
+        with write_lock:
+            set_pin(kind, key, bool(body().get("pinned")))
+        return jsonify(ok=True)
+
+    @app.post("/api/lists")
+    def create():
+        data = body()
+        kind, title, keys = data.get("kind"), title_of(data), ints(data.get("items", []))
+        check_kind(kind)
+        section, subtype = None, None
+        if kind == "collection":
+            section = data.get("section")
+            with store.db() as db:
+                row = db.execute("SELECT type FROM sections WHERE id=?", (section,)).fetchone()
+            if not row:
+                raise ValueError("Choose which library the collection belongs to.")
+            subtype = row["type"]
+        with write_lock:
+            keys, skipped = usable(kind, keys, section, subtype)
+            key = plex().create(kind, title, keys, section, subtype)
+            if kind == "collection" and data.get("keep_order") and keys:
+                plex().keep_order(key, keys)
+            if data.get("summary"):
+                plex().edit(kind, key, summary=str(data["summary"]))
+            return jsonify(key=key, added=len(plex().rows(kind, key)), skipped=skipped), 201
+
+    @app.get("/api/lists/<kind>/<int:key>")
+    def show(kind, key):
+        check_kind(kind)
+        rows = plex().rows(kind, key)
+        return jsonify(**{**plex().meta(kind, key), "count": len(rows)}, items=rows)
+
+    @app.patch("/api/lists/<kind>/<int:key>")
+    def edit(kind, key):
+        check_kind(kind)
+        data = body()
+        title = title_of(data) if "title" in data else None
+        summary = str(data["summary"]) if "summary" in data else None
+        with write_lock:
+            if title is not None or summary is not None:
+                plex().edit(kind, key, title, summary)
+            if kind == "collection" and data.get("sort") in (0, 1, 2):
+                plex().set_sort(key, data["sort"])
+        return jsonify(ok=True)
+
+    @app.delete("/api/lists/<kind>/<int:key>")
+    def delete(kind, key):
+        check_kind(kind)
+        with write_lock:
+            meta = plex().meta(kind, key)
+            undo = None
+            if not meta["smart"]:
+                meta["items"] = [r["key"] for r in plex().rows(kind, key)]
+                old = store.saved_get(kind, key)
+                if old:
+                    meta["saved"] = {"name": old["name"], "rows": old["rows"], "source": store.sources().get((kind, key))}
+                meta["pinned"] = [kind, key] in read_pins()
+                undo = store.trash_add(meta)
+            try:
+                plex().delete(kind, key)
+            except PlexError:
+                if undo:
+                    store.trash_drop(undo)
+                raise
+            store.saved_drop(kind, key)
+            set_pin(kind, key, False)
+        return jsonify(undo=undo)
+
+    @app.post("/api/lists/<kind>/<int:key>/items")
+    def add(kind, key):
+        check_kind(kind)
+        keys = ints(body().get("items"))
+        with write_lock:
+            meta = plex().meta(kind, key)
+            fits, skipped = usable(kind, keys, meta.get("section"), meta.get("subtype"))
+            added = plex().add(kind, key, fits)
+            settle(kind, key, keys)
+        return jsonify(added=added, already=len(fits) - added, skipped=skipped)
+
+    @app.delete("/api/lists/<kind>/<int:key>/items")
+    def remove(kind, key):
+        check_kind(kind)
+        with write_lock:
+            plex().remove(kind, key, ints(body().get("entries")))
+        return jsonify(ok=True)
+
+    @app.post("/api/lists/<kind>/<int:key>/move")
+    def move(kind, key):
+        check_kind(kind)
+        data = body()
+        entry, after = data.get("entry"), data.get("after")
+        if type(entry) is not int or not (after is None or type(after) is int) or entry == after:
+            raise ValueError("Expected ids")
+        with write_lock:
+            plex().move(kind, key, entry, after)
+        return jsonify(ok=True)
+
+    # --- surprise me -------------------------------------------------------
+
+    @app.post("/api/surprise/episodes")
+    def surprise_episodes():
+        data = body()
+        shows, count = ints(data.get("shows")), data.get("count")
+        if len(shows) > 45 or type(count) is not int or not 0 < count <= 200:
+            raise ValueError("Expected up to 45 shows")
+        return jsonify(episodes={key: plex().pick_episodes(key, count, bool(data.get("unwatched"))) for key in shows})
+
+    @app.post("/api/lists/playlist/<int:key>/refill")
+    def refill(key):
+        with write_lock:
+            meta = plex().meta("playlist", key)
+            if meta["smart"]:
+                raise ValueError("Plex fills this playlist by itself.")
+            keys = list(dict.fromkeys(usable("playlist", ints(body().get("items")), None, None)[0]))
+            if not keys:
+                raise ValueError("There is nothing to put in it.")
+            meta["items"] = [r["key"] for r in plex().rows("playlist", key)]
+            store.trash_add({**meta, "title": f"{meta['title']} (before refill)"})
+            plex().refill(key, keys)
+        return jsonify(ok=True)
+
+    def recipes():
+        return json.loads(store.get("recipes", "[]"))
+
+    @app.get("/api/recipes")
+    def show_recipes():
+        return jsonify(recipes=recipes())
+
+    @app.post("/api/recipes")
+    def save_recipe():
+        data = body()
+        name, mix = str(data.get("name") or "").strip()[:100], data.get("mix")
+        if not name or not isinstance(mix, dict) or len(json.dumps(mix)) > 50000:
+            raise ValueError("Expected a recipe with a name")
+        with write_lock:
+            rows = recipes()
+            new = {"id": data["id"] if type(data.get("id")) is int else max((r["id"] for r in rows), default=0) + 1, "name": name, "mix": mix,
+                   "list": data["list"] if type(data.get("list")) is int else None}
+            rows = [new if r["id"] == new["id"] else r for r in rows] if any(r["id"] == new["id"] for r in rows) else [*rows, new]
+            if len(rows) > 50:
+                raise ValueError("That is a lot of recipes. Delete one first.")
+            store.set("recipes", json.dumps(rows))
+        return jsonify(recipes=rows)
+
+    @app.delete("/api/recipes/<int:number>")
+    def delete_recipe(number):
+        with write_lock:
+            rows = [r for r in recipes() if r["id"] != number]
+            store.set("recipes", json.dumps(rows))
+        return jsonify(recipes=rows)
+
+    # --- recently deleted --------------------------------------------------
+
+    @app.get("/api/trash")
+    def trash():
+        return jsonify(trash=[{"id": t["id"], "deleted": t["deleted"], "kind": t["kind"],
+                               "title": t["title"], "count": len(t["items"])} for t in store.trash_all()])
+
+    @app.post("/api/trash/<int:trash_id>/restore")
+    def restore(trash_id):
+        with write_lock:
+            old = store.trash_get(trash_id)
+            if not old:
+                raise ValueError("That has already been restored.")
+            keys = plex().existing(old["items"])
+            kind = old["kind"]
+            title = old["title"]
+            while kind == "collection" and plex().name_taken(old["section"], title):
+                title += " (restored)"
+            key = plex().create(kind, title, keys, old.get("section"), old.get("subtype"))
+            store.trash_drop(trash_id)
+            if old.get("pinned"):
+                set_pin(kind, key, True)
+            if old.get("saved"):
+                store.saved_put(kind, key, old["saved"]["name"], old.get("section"), old["saved"]["rows"])
+                if old["saved"].get("source"):
+                    store.set_source(kind, key, *(old["saved"]["source"][f] for f in ("tmdb", "at", "news")))
+            if old["summary"]:
+                plex().edit(kind, key, summary=old["summary"])
+            if old.get("sort") == 2:
+                plex().keep_order(key, keys)
+            elif old.get("sort"):
+                plex().set_sort(key, old["sort"])
+        return jsonify(kind=kind, key=key, missing=len(old["items"]) - len(keys))
+
+    app.sync, app.check_episodes = sync, check_episodes
+    return app

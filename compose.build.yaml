@@ -1,0 +1,8 @@
+# Builds the image from this folder instead of downloading it. install.sh uses this.
+services:
+  shelfgap:
+    build: .
+    image: shelfgap:local
+  health:
+    image: shelfgap:local
+    pull_policy: never

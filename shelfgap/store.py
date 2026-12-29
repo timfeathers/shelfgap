@@ -1,0 +1,269 @@
+"""Local SQLite store: settings, a searchable copy of the library, and deleted lists."""
+import json
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS items (
+    key INTEGER PRIMARY KEY, type TEXT, title TEXT, sort_title TEXT, year INTEGER,
+    section INTEGER, minutes INTEGER, rating REAL, added INTEGER, genres TEXT,
+    watched INTEGER, episodes INTEGER, resolution TEXT, imdb TEXT, tmdb TEXT, tvdb TEXT, original TEXT
+);
+CREATE INDEX IF NOT EXISTS items_imdb ON items(imdb);
+CREATE INDEX IF NOT EXISTS items_tmdb ON items(tmdb);
+CREATE TABLE IF NOT EXISTS sections (id INTEGER PRIMARY KEY, title TEXT, type TEXT);
+CREATE TABLE IF NOT EXISTS trash (id INTEGER PRIMARY KEY AUTOINCREMENT, deleted INTEGER, data TEXT);
+CREATE TABLE IF NOT EXISTS owned (show INTEGER, season INTEGER, number INTEGER, title TEXT, aired TEXT);
+CREATE TABLE IF NOT EXISTS guides (key INTEGER PRIMARY KEY, tvmaze INTEGER, status TEXT, url TEXT,
+    updated INTEGER, checked INTEGER, episodes TEXT);
+CREATE TABLE IF NOT EXISTS saved (kind TEXT, key INTEGER, name TEXT, section INTEGER, data TEXT,
+    PRIMARY KEY (kind, key));
+CREATE TABLE IF NOT EXISTS files (type TEXT, item INTEGER, section INTEGER, path TEXT, size INTEGER, added INTEGER,
+    entry INTEGER, version INTEGER, resolution TEXT);
+CREATE TABLE IF NOT EXISTS drive_log (day TEXT, path TEXT, at INTEGER, used INTEGER, total INTEGER,
+    temperature INTEGER, bad INTEGER, wear INTEGER, PRIMARY KEY (path, day));
+CREATE TABLE IF NOT EXISTS covers (title TEXT PRIMARY KEY, path TEXT, at INTEGER);
+CREATE TABLE IF NOT EXISTS movie_series (movie TEXT PRIMARY KEY, tmdb INTEGER, series INTEGER, at INTEGER);
+CREATE TABLE IF NOT EXISTS series (id INTEGER PRIMARY KEY, name TEXT, poster TEXT, parts TEXT, at INTEGER);
+CREATE TABLE IF NOT EXISTS followed (id INTEGER PRIMARY KEY, name TEXT, films TEXT, at INTEGER);
+CREATE TABLE IF NOT EXISTS unwanted (mark TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS sources (kind TEXT, key INTEGER, tmdb INTEGER, at INTEGER, news TEXT, PRIMARY KEY (kind, key));
+CREATE TABLE IF NOT EXISTS ignored (key INTEGER PRIMARY KEY);
+"""
+COLUMNS = ("key", "type", "title", "sort_title", "year", "section", "minutes", "rating", "added",
+           "genres", "watched", "episodes", "resolution", "imdb", "tmdb", "tvdb", "original")
+
+
+class Store:
+    def __init__(self, folder):
+        os.makedirs(folder, exist_ok=True)
+        self.path = os.path.join(folder, "shelfgap.db")
+        # The Plex token lives in this file, so only the app's user may read it.
+        os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
+        os.chmod(self.path, 0o600)
+        with self.db() as db:
+            columns = [r["name"] for r in db.execute("PRAGMA table_info(files)")]
+            if columns and "version" not in columns:
+                db.execute("DROP TABLE files")  # only a copy of what Plex says, so read it again
+                db.execute("DELETE FROM settings WHERE key IN ('files_read','episode_files_read')")
+            db.executescript(SCHEMA)
+            if "original" not in [r["name"] for r in db.execute("PRAGMA table_info(items)")]:
+                db.execute("ALTER TABLE items ADD COLUMN original TEXT")
+                db.execute("DELETE FROM settings WHERE key='synced'")  # read the library again
+
+    @contextmanager
+    def db(self):
+        conn = sqlite3.connect(self.path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def get(self, key, default=None):
+        with self.db() as db:
+            row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set(self, key, value):
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, str(value)))
+
+    def replace_library(self, sections, items):
+        """Swap in a new copy of the library in one step, so readers never see half of it."""
+        with self.db() as db:
+            db.execute("DELETE FROM sections")
+            db.execute("DELETE FROM items")
+            db.executemany("INSERT INTO sections VALUES (:id,:title,:type)", sections)
+            marks = ",".join(":" + c for c in COLUMNS)
+            db.executemany(f"INSERT INTO items VALUES ({marks})", items)
+            db.execute("INSERT OR REPLACE INTO settings VALUES ('synced',?)", (str(int(time.time())),))
+
+    def library(self):
+        with self.db() as db:
+            sections = [dict(r) for r in db.execute("SELECT * FROM sections ORDER BY id")]
+            items = [dict(r) for r in db.execute(
+                "SELECT key,type,title,sort_title,year,section,minutes,rating,added,genres,"
+                "watched,episodes,resolution FROM items")]
+        for item in items:
+            item["genres"] = json.loads(item["genres"])
+        return {"sections": sections, "items": items}
+
+    def for_matching(self):
+        with self.db() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT key,type,title,original,year,section,imdb,tmdb FROM items ORDER BY section,key")]
+
+    def count(self):
+        with self.db() as db:
+            return db.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+
+    # --- imported lists ---
+
+    def _saved(self, row):
+        return {"kind": row["kind"], "key": row["key"], "name": row["name"], "section": row["section"],
+                "rows": json.loads(row["data"])}
+
+    def saved_all(self):
+        with self.db() as db:
+            return [self._saved(r) for r in db.execute("SELECT * FROM saved ORDER BY name COLLATE NOCASE")]
+
+    def saved_get(self, kind, key):
+        with self.db() as db:
+            row = db.execute("SELECT * FROM saved WHERE kind=? AND key=?", (kind, key)).fetchone()
+        return self._saved(row) if row else None
+
+    def saved_put(self, kind, key, name, section, rows):
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO saved VALUES (?,?,?,?,?)", (kind, key, name, section, json.dumps(rows)))
+
+    def saved_drop(self, kind, key):
+        with self.db() as db:
+            db.execute("DELETE FROM saved WHERE kind=? AND key=?", (kind, key))
+            db.execute("DELETE FROM sources WHERE kind=? AND key=?", (kind, key))
+
+    def sources(self):
+        """The TMDB lists that saved lists follow: {(kind, key): {tmdb, at, news}}"""
+        with self.db() as db:
+            return {(r["kind"], r["key"]): {"tmdb": r["tmdb"], "at": r["at"], "news": json.loads(r["news"])} for r in db.execute("SELECT * FROM sources")}
+
+    def set_source(self, kind, key, tmdb, at, news):
+        with self.db() as db:
+            db.execute("DELETE FROM sources WHERE kind=? AND key=?", (kind, key))
+            if tmdb:
+                db.execute("INSERT INTO sources VALUES (?,?,?,?,?)", (kind, key, tmdb, at, json.dumps(news)))
+
+    # --- drives ---
+
+    def replace_files(self, kind, rows):
+        with self.db() as db:
+            db.execute("DELETE FROM files WHERE type=?", (kind,))
+            db.executemany(f"INSERT INTO files VALUES ('{'show' if kind == 'show' else 'movie'}',"
+                           ":item,:section,:path,:size,:added,:entry,:version,:resolution)", rows)
+
+    def files(self):
+        with self.db() as db:
+            return [dict(r) for r in db.execute("SELECT item,section,path,size,added,entry,version,resolution FROM files")]
+
+    def log_drive(self, day, path, at, used, total, temperature, bad, wear):
+        """One row per drive and day: the latest numbers, and the day's highest temperature."""
+        with self.db() as db:
+            db.execute("""INSERT INTO drive_log VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (path, day) DO UPDATE SET
+                at=excluded.at, used=excluded.used, total=excluded.total,
+                temperature=MAX(COALESCE(temperature, excluded.temperature), COALESCE(excluded.temperature, temperature)),
+                bad=COALESCE(excluded.bad, bad), wear=COALESCE(excluded.wear, wear)""",
+                       (day, path, at, used, total, temperature, bad, wear))
+
+    def drive_log(self, path):
+        with self.db() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM drive_log WHERE path=? ORDER BY day", (path,))]
+
+    # --- episodes ---
+
+    def shows(self):
+        with self.db() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT key,title,year,imdb,tvdb FROM items WHERE type='show' ORDER BY sort_title")]
+
+    def replace_owned(self, rows):
+        with self.db() as db:
+            db.execute("DELETE FROM owned")
+            db.executemany("INSERT INTO owned VALUES (?,?,?,?,?)", rows)
+
+    def owned(self):
+        out = {}
+        with self.db() as db:
+            for r in db.execute("SELECT * FROM owned"):
+                out.setdefault(r["show"], []).append((r["season"], r["number"], r["title"], r["aired"]))
+        return out
+
+    def guides(self, episodes=False):
+        columns = "*" if episodes else "key,tvmaze,updated,checked"
+        with self.db() as db:
+            return {r["key"]: dict(r) for r in db.execute(f"SELECT {columns} FROM guides")}
+
+    def save_guide(self, key, guide, now):
+        g = guide or {"id": None, "status": "", "url": "", "updated": 0, "episodes": []}
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO guides VALUES (?,?,?,?,?,?,?)", (
+                key, g["id"], g["status"], g["url"], g["updated"], now, json.dumps(g["episodes"])))
+
+    def covers(self, titles, since, since_none):
+        with self.db() as db:
+            return {r["title"]: r["path"] for r in db.execute(
+                f"SELECT * FROM covers WHERE title IN ({','.join('?' * len(titles))}) AND at > CASE path WHEN '' THEN ? ELSE ? END",
+                [*titles, since_none, since])}
+
+    def save_cover(self, title, path, now):
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO covers VALUES (?,?,?)", (title, path, now))
+
+    # --- what is missing ---
+
+    def movie_series(self):
+        with self.db() as db:
+            return {r["movie"]: dict(r) for r in db.execute("SELECT * FROM movie_series")}
+
+    def save_movie_series(self, movie, tmdb, series, now):
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO movie_series VALUES (?,?,?,?)", (movie, tmdb, series, now))
+
+    def series(self):
+        with self.db() as db:
+            return {r["id"]: {**dict(r), "parts": json.loads(r["parts"])} for r in db.execute("SELECT * FROM series ORDER BY name COLLATE NOCASE")}
+
+    def save_series(self, number, name, poster, parts, now):
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO series VALUES (?,?,?,?,?)", (number, name, poster, json.dumps(parts), now))
+
+    def followed(self):
+        with self.db() as db:
+            return [{**dict(r), "films": json.loads(r["films"])} for r in db.execute("SELECT * FROM followed ORDER BY name COLLATE NOCASE")]
+
+    def follow(self, number, name, films, now):
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO followed VALUES (?,?,?,?)", (number, name, json.dumps(films), now))
+
+    def unfollow(self, number):
+        with self.db() as db:
+            db.execute("DELETE FROM followed WHERE id=?", (number,))
+
+    def unwanted(self):
+        with self.db() as db:
+            return {r[0] for r in db.execute("SELECT mark FROM unwanted")}
+
+    def set_unwanted(self, marks, on):
+        with self.db() as db:
+            db.executemany("INSERT OR IGNORE INTO unwanted VALUES (?)" if on else "DELETE FROM unwanted WHERE mark=?", [(m,) for m in marks])
+
+    def ignored(self):
+        with self.db() as db:
+            return {r[0] for r in db.execute("SELECT key FROM ignored")}
+
+    def set_ignored(self, key, on):
+        with self.db() as db:
+            db.execute("INSERT OR IGNORE INTO ignored VALUES (?)" if on else "DELETE FROM ignored WHERE key=?", (key,))
+
+    def trash_add(self, data):
+        with self.db() as db:
+            cur = db.execute("INSERT INTO trash (deleted,data) VALUES (?,?)",
+                             (int(time.time()), json.dumps(data)))
+            return cur.lastrowid
+
+    def trash_all(self):
+        with self.db() as db:
+            rows = db.execute("SELECT * FROM trash ORDER BY id DESC LIMIT 100").fetchall()
+        return [{"id": r["id"], "deleted": r["deleted"], **json.loads(r["data"])} for r in rows]
+
+    def trash_get(self, trash_id):
+        with self.db() as db:
+            row = db.execute("SELECT data FROM trash WHERE id=?", (trash_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def trash_drop(self, trash_id):
+        with self.db() as db:
+            db.execute("DELETE FROM trash WHERE id=?", (trash_id,))

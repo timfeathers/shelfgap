@@ -1,0 +1,13 @@
+# Changes
+
+## 1.0.0
+
+The first public version.
+
+- **Lists:** make, edit, reorder and delete Plex playlists and collections. Deleted lists can be restored.
+- **Library:** search as you type, every filter Plex offers, and people pages. Rows or posters in any size, light or dark.
+- **Import:** build a list from pasted text, a CSV file or a TMDB list, and keep track of the titles you don't have yet. TMDB lists are checked once a day.
+- **Wanted:** movies missing from a series, from your lists and from people you follow, in one place.
+- **Missing episodes:** compares your shows with TVmaze.
+- **Surprise me:** fills a playlist by mood, genre, length, rating and more, with recipes you can use again.
+- **Drives:** space, growth and health, where space could be won back, and a weekly record of your library.
