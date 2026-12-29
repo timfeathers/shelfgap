@@ -144,7 +144,7 @@ and roll the rest again. Save your choices as a recipe to use them another day, 
 
 It picks by chance from what Plex knows about your titles. Nothing is looked up online.
 
-**Refresh by itself** rolls a recipe again every day, week or month and replaces everything in its playlist. The version before
+**Refresh by itself** is off until you choose a time. It then rolls a recipe again every day, week or month and replaces everything in its playlist. The version before
 is kept in **Recently deleted**. If nothing fits, the playlist stays as it was. The times follow the time zone of your browser.
 
 ## Missing episodes

@@ -4,9 +4,10 @@
 
 - **Watch next:** the best titles of your combined ranking that you own and haven't watched.
 - **Where to watch:** see which services stream, rent or sell a title you don't have, in your country. **Wanted** can show it for everything at once, and only what is on the services you have. The data comes from JustWatch by way of TMDB.
-- **Playlists that refresh by themselves:** a Surprise me recipe can refill its playlist every day, week or month.
+- **Playlists that refresh by themselves:** a Surprise me recipe can refill its playlist every day, week or month. It is off until you choose a time.
 - **Coming up:** new episodes of the shows you own, by date. It is under **Episodes**, next to the missing ones.
 - **Titles to fix:** what Plex didn't match, may have matched to something else than the file says, or has no poster for.
+- **About and credits:** where the information comes from, at the bottom of the side panel.
 
 ## 1.2.0
 

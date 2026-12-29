@@ -60,6 +60,20 @@ function drawCleanup(d) {
   draw();
 }
 
+// --- credits -------------------------------------------------------------------
+// One of the logos TMDB approves, from its own site, so it is always theirs and never changed.
+const TMDB_LOGO = "https://www.themoviedb.org/assets/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg";
+function showCredits() {
+  S.view = { name: "credits" }; S.target = null; document.body.classList.remove("show-side"); drawSide();
+  const link = (url, text) => h("a", { href: url, target: "_blank", rel: "noopener" }, text), card = (name, ...kids) => h("section", { className: "card" }, h("h2", {}, name), ...kids);
+  $("main").replaceChildren(h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, "About Shelfgap"), h("p", { className: "soft" }, `Version ${$("about").dataset.version}. Free and open source under the MIT license, on `, link("https://github.com/timfeathers/shelfgap", "GitHub"), "."))),
+    h("div", { className: "scroll drive-page credits" }, h("p", {}, "Shelfgap uses information from these sources:"),
+      card("TMDB", h("p", {}, h("a", { href: "https://www.themoviedb.org", target: "_blank", rel: "noopener" }, h("img", { src: TMDB_LOGO, alt: "TMDB", width: 130, referrerPolicy: "no-referrer", onerror: (e) => e.target.replaceWith("themoviedb.org") }))), h("p", {}, h("strong", {}, "This product uses the TMDB API but is not endorsed or certified by TMDB.")), h("p", { className: "soft" }, "Details and posters of titles you don't have, movie series, the movies of a person, and TMDB lists.")),
+      card("JustWatch", h("p", {}, "Where titles can be streamed, rented or bought is data from ", link("https://www.justwatch.com", "JustWatch"), ", by way of TMDB.")),
+      card("TVmaze", h("p", {}, "Missing and upcoming episodes come from ", link("https://www.tvmaze.com", "TVmaze"), ", under the license ", link("https://creativecommons.org/licenses/by-sa/4.0/", "CC BY-SA 4.0"), ".")),
+      card("Plex", h("p", {}, "Everything about your own library comes from your Plex server. Shelfgap is not made by or connected to Plex."))));
+}
+
 // --- titles to fix -------------------------------------------------------------
 const E = { tab: "", q: "" };
 const showMistakes = () => toolPage("mistakes", "/api/mistakes", drawMistakes);

@@ -1117,6 +1117,7 @@ async function start() {
 $("nav-library").onclick = () => { S.target = null; if (S.person) leavePerson(); showLibrary(); };
 $("nav-trash").onclick = showTrash;
 $("settings").onclick = showPassword;
+$("about").onclick = showCredits;
 $("nav-import").onclick = showImport;
 $("nav-missing").onclick = () => showMissing();
 $("surprise").onclick = () => surpriseMe();
