@@ -758,14 +758,15 @@ function showMatches() {
     name.hidden = !!t.key; go.disabled = saving; go.textContent = t.key ? `Add ${plural(n, "title")}` : n ? `Create with ${plural(n, "title")}` : "Create an empty list";
     note.textContent = t.kind === "collection" && ticked > n ? `${plural(ticked - n, "ticked title isn't", "ticked titles aren't")} in that library.` : "";
   };
+  const called = (k) => { const i = S.byKey.get(k); return i ? `${i.title} (${i.year || "?"})${i.type === "show" ? ", TV" : ""}${S.sections.length > 2 ? `, ${S.sections.find((s) => s.id === i.section)?.title}` : ""}` : "Unknown"; };
   const draw = (r) => h("div", { className: "row" + (r.use ? " on" : ""), "data-more": r.key || null },
     h("label", {}, h("input", { type: "checkbox", checked: r.use, disabled: !r.keys.length, "aria-label": `Use ${r.title}`, "data-f": "c" + r.n, onchange: (e) => { r.use = e.target.checked; rows.paint(); sync(); } })),
     h("span", { className: "num pos-n" }, r.n),
     r.key ? poster(r.key) : wantedCover(r),
     h("div", { className: "what" }, opener(r.status === "owned" ? r.key : "n" + r.n, [r.title, r.year && `(${r.year})`].filter(Boolean).join(" ")),
-      h("div", { className: "s" }, r.status === "check" ? "Is this the one you have?" : r.said ? "In your library, as you confirmed" : TICK[r.status])),
-    r.status === "check" && h("select", { className: "which", "aria-label": `Match for ${r.title}`, "data-f": "w" + r.n, onchange: (e) => { r.key = +e.target.value; r.use = true; rows.paint(); sync(); } },
-      ...r.keys.map((k) => { const i = S.byKey.get(k); return h("option", { value: k, selected: k === r.key }, i ? `${i.title} (${i.year || "?"})${i.type === "show" ? ", TV" : ""}${S.sections.length > 2 ? `, ${S.sections.find((s) => s.id === i.section)?.title}` : ""}` : "Unknown"); })),
+      h("div", { className: "s" }, r.status === "check" ? (r.keys.length > 1 ? "Which one is it?" : (S.byKey.get(r.key)?.year && fold(S.byKey.get(r.key).title) === fold(r.title) ? `Yours is from ${S.byKey.get(r.key).year}. Is it the same?` : `Is it ${called(r.key)}?`)) : r.said ? "In your library, as you confirmed" : TICK[r.status])),
+    r.status === "check" && r.keys.length > 1 && h("select", { className: "which", "aria-label": `Match for ${r.title}`, "data-f": "w" + r.n, onchange: (e) => { r.key = +e.target.value; r.use = true; rows.paint(); sync(); } },
+      ...r.keys.map((k) => h("option", { value: k, selected: k === r.key }, called(k)))),
     r.status === "check" && h("button", { "data-f": "y" + r.n, onclick: () => decide([r], true) }, "Yes"),
     r.status === "check" && h("button", { "data-f": "x" + r.n, title: "I don't have this one", onclick: () => decide([r], false) }, "No"));
   /** Settle suggested matches: yes makes them yours, no makes them missing. */
