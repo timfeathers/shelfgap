@@ -202,7 +202,7 @@ async function loadLibrary() {
 }
 async function loadLists() {
   const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-  const [all, kept] = await Promise.all([api("/api/lists"), api("/api/saved"), loadCharts()]);
+  const [all, kept] = await Promise.all([api("/api/lists"), api("/api/saved"), loadCharts(), api("/api/recipes").then((r) => { Q.recipes = r.recipes; })]);
   S.lists = all.lists.sort((a, b) => order.compare(a.title, b.title)); S.saved = kept.saved;
   drawSide();
 }
@@ -291,6 +291,7 @@ function drawSide() {
   const ids = full.map((g) => g.id), anyOpen = ids.some((id) => !folded.has(id));
   $("side-fold").textContent = anyOpen ? "Fold all" : "Unfold all"; $("side-fold").disabled = !!q;
   $("side-fold").onclick = () => { for (const id of ids) setFolded(id, anyOpen); drawSide(); };
+  for (const b of document.querySelectorAll("#drives [data-tool]")) S.view.name === b.dataset.tool ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
   for (const n of ["library", "import", "missing", "wanted", "trash"]) S.view.name === n ? $("nav-" + n).setAttribute("aria-current", "page") : $("nav-" + n).removeAttribute("aria-current");
 }
 
@@ -552,6 +553,7 @@ function drawList(top) {
     h("div", { className: "info", style: `--h:${hue(l)}` }, h("h1", {}, icon(iconOf(l)), l.title),
       h("p", { className: "soft" }, [kind, plural(l.items.length, l.kind === "playlist" ? "video" : "title"), minutes && l.kind === "playlist" && time(minutes)].filter(Boolean).join(" · ")),
       l.summary && h("p", { className: "about" }, l.summary),
+      planLine(l),
       chartsOf(l).length > 0 && h("p", {}, h("button", { className: "link", onclick: () => listSources(l) }, chartsOf(l).length === 1 ? `Source: ${chartsOf(l)[0].name}` : `${chartsOf(l).length} sources: ${names(chartsOf(l).map((c) => c.name), 3)}`)),
       !l.summary && !l.smart && h("p", {}, h("button", { className: "link soft", onclick: () => editList(l) }, "Add a description")),
       l.smart && h("p", { className: "soft" }, "Plex fills this smart list from a filter, so you can rename or delete it here but not change its titles.")),
@@ -886,12 +888,12 @@ let missingTimer;
 const M = { tab: "all", days: "", sort: "aired", q: "", data: null };
 async function showMissing(quiet) {
   clearTimeout(missingTimer);
-  if (!quiet) { S.view = { name: "missing" }; S.target = null; document.body.classList.remove("show-side"); drawSide(); $("main").replaceChildren(h("div", { className: "empty soft" }, "Loading…")); }
+  if (!quiet) { S.view = { name: "missing" }; S.target = null; document.body.classList.remove("show-side"); drawSide(); $("main").replaceChildren(episodeTabs("missing"), h("div", { className: "empty soft" }, "Loading…")); }
   await attempt(async () => {
     const d = await api("/api/missing", "GET", undefined, false);
-    if (S.view.name !== "missing") return;
+    if (S.view.name !== "missing" || S.view.tab) return;
     if (d.running) {
-      $("main").replaceChildren(h("div", { className: "empty" }, h("h1", {}, "Checking for missing episodes"),
+      $("main").replaceChildren(episodeTabs("missing"), h("div", { className: "empty" }, h("h1", {}, "Checking for missing episodes"),
         h("p", {}, d.total ? `${d.done.toLocaleString()} of ${plural(d.total, "show")} checked with TVmaze.` : "Reading your episodes from Plex."),
         d.total > 0 && h("progress", { max: d.total, value: d.done, "aria-label": "Progress" }),
         h("p", {}, "The first check looks up every show, about one a second. Later checks only look at shows that changed. You can keep using Shelfgap meanwhile.")));
@@ -914,7 +916,7 @@ function drawMissing() {
   const check = h("button", { onclick: () => attempt(async () => { await api("/api/missing/check", "POST", {}); await showMissing(); }) }, "Check now");
   if (!d.checked && !d.shows.length) {
     check.className = "primary";
-    return $("main").replaceChildren(h("div", { className: "empty" }, h("h1", {}, "Missing episodes"), d.error && h("p", { className: "error" }, d.error),
+    return $("main").replaceChildren(episodeTabs("missing"), h("div", { className: "empty" }, h("h1", {}, "Missing episodes"), d.error && h("p", { className: "error" }, d.error),
       h("p", {}, "Shelfgap compares your shows with TVmaze's free episode guide. It sends each show's public ID, or its title if there is no ID."), check));
   }
   const rows = new Rows((s) => {
@@ -939,7 +941,7 @@ function drawMissing() {
   const csv = (v) => { const t = String(v ?? ""); return `"${(/^[=+\-@]/.test(t) ? "'" + t : t).replace(/"/g, '""')}"`; };
   const save = () => download("missing-episodes.csv", "\ufeffShow,Year,Season,Episode,Title,Aired,Kind\n" + visible().flatMap((s) => [["before", "Gap"], ["after", "After your last episode"]].filter(([k]) => [k, "all", "ignored"].includes(M.tab)).flatMap(([k, t]) =>
     s[k].map((e) => [s.title, s.year, e.season, e.number, e.title, e.aired, t].map(csv).join(",")))).join("\n") + "\n");
-  $("main").replaceChildren(h("div", { className: "bar" },
+  $("main").replaceChildren(episodeTabs("missing"), h("div", { className: "bar" },
     h("div", { className: "info" }, h("h1", {}, `${plural(total("all"), "missing episode")} in ${plural(sets.all.length, "show")}`),
       h("p", { className: "soft" }, `${total("after").toLocaleString()} after the last episode you have, ${total("before").toLocaleString()} in gaps before it. Compared ${plural(d.compared, "show")}, last on ${new Date(d.checked * 1000).toLocaleString()}. Guide by `, h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noopener" }, "TVmaze"), "."),
       d.error && h("p", { className: "error" }, d.error)),
@@ -1118,6 +1120,7 @@ $("settings").onclick = showPassword;
 $("nav-import").onclick = showImport;
 $("nav-missing").onclick = () => showMissing();
 $("surprise").onclick = () => surpriseMe();
+$("watch-next").onclick = () => { R.tab = "next"; R.at = 0; showRanking(); };
 $("nav-wanted").onclick = () => showGaps();
 $("new-list").onclick = () => newList();
 $("side-find").oninput = () => { $("lists").scrollTop = 0; drawSide(); };

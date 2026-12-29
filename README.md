@@ -10,8 +10,10 @@ It can also:
 
 - build lists from a web address, pasted text, a file or a TMDB list, and remember what you didn't have
 - combine many top lists into one ranking
-- show missing episodes, movies missing from a series, and everything you want in one place
-- fill a playlist for you by mood, genre, length and rating
+- show missing and upcoming episodes, movies missing from a series, and everything you want in one place
+- show what to watch next, and where to stream, rent or buy what you don't have
+- fill a playlist for you by mood, genre, length and rating, and refresh it every week if you like
+- point out titles that Plex may have matched wrongly
 - show how full and how healthy your drives are, and where space could be won back
 - keep a weekly record of everything you own, in case a drive fails
 
@@ -71,6 +73,19 @@ own part of, and from people you keep with **Keep in Wanted** on their page. The
 TMDB the numbers of your movies, which takes about 20 minutes for 7,000 movies. After that it only looks up new movies
 when the library refreshes, and checks each series again every two weeks. This needs the free TMDB key.
 
+### Where to watch
+
+The window about a title you don't have shows which services stream, rent or sell it, in the country you choose. To see it for
+everything in **Wanted**, press **Show where to watch** there. Shelfgap then asks TMDB about each wanted title and again once
+a week. Under **My services** you tick what you subscribe to, and can then show only what is on those. The data comes from
+[JustWatch](https://www.justwatch.com) by way of TMDB.
+
+## Titles to fix
+
+**Titles to fix**, under Drives, lists what Plex didn't match, what has no poster, and what may be matched to the wrong title.
+For the last one Shelfgap compares the title and year in the name of the file or folder with what Plex shows. A name without
+a year isn't checked. Shelfgap changes nothing here: open the title in Plex to fix it, or choose **It's right**.
+
 ## Free up space, and the library record
 
 Both are under **Drives** in the side panel.
@@ -112,7 +127,8 @@ change that. A list without an order gives all its titles the same, 73 points or
 number of lists, then the best place, then the rating. You can also favor being on many lists, or high places.
 
 **Why?** shows where a title's points come from, **On one list only** shows what a single list loves and no other mentions,
-and **Make a list** turns the top of the ranking into a playlist or collection.
+**Watch next** shows the best ones that you own and haven't watched, and **Make a list** turns the top of the ranking into a
+playlist or collection.
 
 ### Following a TMDB list
 
@@ -128,12 +144,17 @@ and roll the rest again. Save your choices as a recipe to use them another day, 
 
 It picks by chance from what Plex knows about your titles. Nothing is looked up online.
 
+**Refresh by itself** rolls a recipe again every day, week or month and replaces everything in its playlist. The version before
+is kept in **Recently deleted**. If nothing fits, the playlist stays as it was. The times follow the time zone of your browser.
+
 ## Missing episodes
 
 After each refresh, Shelfgap compares your episodes with [TVmaze](https://www.tvmaze.com)'s free guide (CC BY-SA). It
 lists everything you're missing, and you can narrow it to a period, to episodes after your last one, or to gaps. The first
 check looks up every show and takes roughly 30 minutes for 1,000 shows. Later checks only fetch shows that changed. Shelfgap sends TVmaze each show's
 public ID, or its title and nothing else. With `SYNC_HOURS=0` it only checks when you press Check now.
+
+**Coming up**, on the same page, shows new episodes of your shows that have a date but haven't aired yet.
 
 ## Drives
 
@@ -161,7 +182,7 @@ them crash. Shelfgap then shows the file system errors that Linux has seen.
 ## What Shelfgap sends out
 
 There are no accounts, ads or usage statistics. Shelfgap talks to your Plex server, to plex.tv when you sign in, to TVmaze
-for the episode guide, to TMDB once you give it a key, and to the sites whose addresses you import. The sections above say what each of them gets.
+for the episode guide, to TMDB once you give it a key (it sends the titles or numbers it looks up), and to the sites whose addresses you import. The sections above say what each of them gets.
 
 ## Working on Shelfgap
 

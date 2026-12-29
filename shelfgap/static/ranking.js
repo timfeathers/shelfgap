@@ -71,15 +71,16 @@ async function showRanking() {
 /** Titles that only one list has, the ones it puts highest first. */
 const oddOnes = (d) => d.titles.filter((t) => t.places.length === 1).sort((a, b) => (a.places[0][1] || 9999) - (b.places[0][1] || 9999) || (b.rating || 0) - (a.rating || 0) || a.place - b.place);
 function drawRanking() {
-  const d = R.data, total = d.charts.length, odd = R.tab === "odd", name = (id) => d.by.get(id).name;
-  const visible = () => { const q = fold(R.q); return (odd ? oddOnes(d) : d.titles).filter((t) => (!R.have || (R.have === "mine") === !!t.key) && (!q || (" " + fold(t.title)).includes(" " + q))); };
+  const d = R.data, total = d.charts.length, odd = R.tab === "odd", next = R.tab === "next", unseen = d.titles.filter((t) => S.byKey.get(t.key) && !S.byKey.get(t.key).watched), name = (id) => d.by.get(id).name;
+  const visible = () => { const q = fold(R.q); return (odd ? oddOnes(d) : next ? unseen : d.titles).filter((t) => (next || !R.have || (R.have === "mine") === !!t.key) && (!q || (" " + fold(t.title)).includes(" " + q))); };
   const about = (t) => {
     const [first] = t.places, best = Math.min(...t.places.map((p) => p[1] || Infinity));
     if (odd) return first[1] ? `Number ${first[1]} on ${name(first[0])}, and on no other list` : `Only on ${name(first[0])}, which has no order`;
-    return [`On ${t.places.length} of ${plural(total, "list")}`, best < Infinity && `highest at ${best}`, !t.key && (t.maybe ? "you may have it" : "not in your library")].filter(Boolean).join(" · ");
+    const mine = next && S.byKey.get(t.key), has = mine && [mine.type === "show" ? plural(mine.episodes || 0, "episode") : mine.minutes > 0 && time(mine.minutes), mine.genres.slice(0, 2).join(", ")];
+    return [...(has || []), `On ${t.places.length} of ${plural(total, "list")}`, best < Infinity && `highest at ${best}`, !t.key && (t.maybe ? "you may have it" : "not in your library")].filter(Boolean).join(" · ");
   };
   rankRows = new Rows((t, n) => {
-    const row = h("div", { className: "row", "data-more": t.key }, h("span", { className: "num pos-n" }, odd ? n + 1 : t.place), t.key ? poster(t.key) : wantedCover(t),
+    const row = h("div", { className: "row", "data-more": t.key }, h("span", { className: "num pos-n" }, odd || next ? n + 1 : t.place), t.key ? poster(t.key) : wantedCover(t),
       h("div", { className: "what" }, opener(t.key || "r" + t.place, t.title + (t.year ? ` (${t.year})` : "")), h("div", { className: "s", title: about(t) }, about(t))),
       h("span", { className: "num extra" }, t.rating ? `★ ${t.rating.toFixed(1)}` : ""), !odd && h("span", { className: "num" }, `${Math.round(t.points).toLocaleString()} points`), h("button", { "data-f": "y" + t.place, onclick: () => whyThere(t) }, "Why?"));
     return t.key ? row : wanted(t, row);
@@ -89,13 +90,13 @@ function drawRanking() {
   const pick = (key, label, options, then) => h("select", { "aria-label": label, onchange: (e) => { R[key] = e.target.value; then(); } }, options.map(([v, t]) => h("option", { value: v, selected: String(R[key]) === String(v) }, t)));
   const tab = (id, text) => h("button", { "aria-pressed": String(R.tab === id), onclick: () => { R.tab = id; R.at = 0; drawRanking(); } }, text);
   const none = h("div", { className: "empty", hidden: true }, h("p", {}, "Nothing fits what you chose above."));
-  const go = h("button", { className: "primary", onclick: () => listFromRanking(visible().slice(0, R.take || undefined), d, odd) });
+  const go = h("button", { className: "primary", onclick: () => listFromRanking(visible().slice(0, R.take || undefined), d, R.tab) });
   $("main").replaceChildren(importTabs("ranking"),
-    h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("all", `Ranking ${d.titles.length.toLocaleString()}`), tab("odd", `On one list only ${oddOnes(d).length.toLocaleString()}`)), h("span", { className: "soft" }, `From ${plural(total, "source")}`), h("button", { className: "quiet", onclick: howCounted }, "How is this counted?")),
+    h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("all", `Ranking ${d.titles.length.toLocaleString()}`), tab("next", `Watch next ${unseen.length.toLocaleString()}`), tab("odd", `On one list only ${oddOnes(d).length.toLocaleString()}`)), h("span", { className: "soft" }, `From ${plural(total, "source")}`), h("button", { className: "quiet", onclick: howCounted }, "How is this counted?")),
     h("div", { className: "bar" }, h("input", { type: "search", value: R.q, placeholder: "Find a title", "aria-label": "Find a title", oninput: (e) => { R.q = e.target.value; redraw(); } }),
-      pick("have", "Which titles", [["", "All titles"], ["mine", "In your library"], ["not", "Not in your library"]], () => redraw()), !odd && pick("lean", "What counts most", Object.entries(LEAN), () => { R.at = 0; showRanking(); }), viewBar(() => rankRows)),
+      !next && pick("have", "Which titles", [["", "All titles"], ["mine", "In your library"], ["not", "Not in your library"]], () => redraw()), !odd && pick("lean", "What counts most", Object.entries(LEAN), () => { R.at = 0; showRanking(); }), viewBar(() => rankRows)),
     ...(odd && total < 3 ? [h("div", { className: "bar soft" }, "This gets interesting with more lists. With only a few, most titles are on just one.")] : []), rankRows.el, none,
-    h("div", { className: "bar picked" }, h("span", { className: "grow soft" }, odd ? "The titles that one list loves and the others don't mention." : ""), pick("take", "How many", [[10, "First 10"], [25, "First 25"], [50, "First 50"], [100, "First 100"], [250, "First 250"], [500, "First 500"], [0, "All of them"]], () => { R.take = +R.take; redraw(R.at); }), go));
+    h("div", { className: "bar picked" }, h("span", { className: "grow soft" }, odd ? "The titles that one list loves and the others don't mention." : next ? "The best of your combined ranking that you own and haven't watched." : ""), pick("take", "How many", [[10, "First 10"], [25, "First 25"], [50, "First 50"], [100, "First 100"], [250, "First 250"], [500, "First 500"], [0, "All of them"]], () => { R.take = +R.take; redraw(R.at); }), go));
   redraw(R.at);
 }
 function whyThere(t) {
@@ -114,9 +115,10 @@ function howCounted(back) {
     h("div", { className: "buttons" }, h("button", { className: "primary", onclick: go }, typeof back === "function" ? "Back" : "Close"))));
 }
 /** Goes through the same page as an import, so titles you don't have are remembered with the new list. */
-function listFromRanking(titles, d, odd) {
-  S.imported = { name: odd ? "On one list only" : `Best of ${plural(d.charts.length, "list")}`, charts: d.charts.map((c) => c.id), show: "all", left: [],
-    about: `${odd ? "Titles that only one list mentions" : "Combined ranking"}, from ${plural(d.charts.length, "list")} on ${new Date().toLocaleDateString(undefined, { dateStyle: "medium" })}.`,
+function listFromRanking(titles, d, tab) {
+  const [name, what] = { odd: ["On one list only", "Titles that only one list mentions"], next: ["Watch next", "The best titles you hadn't watched"] }[tab] || [`Best of ${plural(d.charts.length, "list")}`, "Combined ranking"];
+  S.imported = { name, charts: d.charts.map((c) => c.id), show: "all", left: [],
+    about: `${what}, from ${plural(d.charts.length, "list")} on ${new Date().toLocaleDateString(undefined, { dateStyle: "medium" })}.`,
     rows: titles.map((t, n) => ({ title: t.title, year: t.year, imdb: t.imdb, tmdb: t.tmdb, kind: t.kind, original: t.original, status: t.key ? "owned" : t.maybe ? "check" : "missing", keys: [t.key || t.maybe].filter(Boolean), key: t.key || t.maybe, use: !!t.key, n: n + 1 })) };
   showImport();
 }

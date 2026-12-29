@@ -8,7 +8,7 @@ from .importer import _entry, tmdb_get
 from .plex import PlexError
 
 PATHS = {"movie": "movie", "show": "tv"}
-TOGETHER = {"movie": "credits,external_ids,release_dates", "show": "aggregate_credits,external_ids,content_ratings"}
+TOGETHER = {"movie": "credits,external_ids,release_dates,watch/providers", "show": "aggregate_credits,external_ids,content_ratings,watch/providers"}
 
 
 def _year(result):
@@ -129,6 +129,7 @@ def covers(refs, store, key):
 
 
 def look_up(ref, items, key):
+    from . import offers  # it builds on this module
     sure, hit = _find(ref, key)
     if not hit:
         return {"found": False}
@@ -149,6 +150,7 @@ def look_up(ref, items, key):
         "writers": _people(credits, {"Writer", "Screenplay", "Story", "Author", "Novel", "Teleplay"}),
         "cast": [{"name": c["name"], "role": c.get("character") or ", ".join(r["character"] for r in (c.get("roles") or [])[:2] if r.get("character"))}
                  for c in (credits.get("cast") or [])[:40]],
+        "places": offers.tidy(d.get("watch/providers")),
         "poster": d.get("poster_path") or "", "art": d.get("backdrop_path") or "",
         "owned": mine["keys"][0] if mine["status"] == "owned" else None,
     }

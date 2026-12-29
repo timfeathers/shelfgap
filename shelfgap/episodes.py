@@ -105,19 +105,39 @@ def refresh(store, api, progress=lambda done, total: None):
     store.set("guide_checked", now)
 
 
+def has_aired(e, now):
+    if e[4]:
+        try:
+            return datetime.fromisoformat(e[4].replace("Z", "+00:00")) <= now
+        except ValueError:
+            pass
+    return bool(e[3]) and e[3] < now.date().isoformat()
+
+
+def upcoming(store, now=None):
+    """Episodes with a date that haven't aired yet, for the shows in the library, soonest first."""
+    now = now or datetime.now(timezone.utc)
+    ignored, owned, groups = store.ignored(), store.owned(), {}
+    guides = store.guides(episodes=True)
+    for show in store.shows():
+        guide = guides.get(show["key"])
+        if guide and guide["tvmaze"]:
+            groups.setdefault(guide["tvmaze"], (guide, []))[1].append(show)
+    out = []
+    for guide, shows in groups.values():
+        if any(s["key"] in ignored for s in shows):
+            continue
+        have = {(o[0], o[1]) for s in shows for o in owned.get(s["key"], [])}
+        for e in json.loads(guide["episodes"]):
+            if e[3] and not has_aired(e, now) and (e[0], e[1]) not in have:
+                out.append({"key": shows[0]["key"], "show": shows[0]["title"], "season": e[0], "number": e[1], "title": e[2], "aired": e[3], "stamp": e[4]})
+    return sorted(out, key=lambda e: (e["stamp"] or e["aired"], e["show"], e["season"], e["number"]))
+
+
 def compare(owned, guide, now=None):
     """What is missing from one show. owned holds (season, number, title, airdate)."""
     now = now or datetime.now(timezone.utc)
-
-    def has_aired(e):
-        if e[4]:
-            try:
-                return datetime.fromisoformat(e[4].replace("Z", "+00:00")) <= now
-            except ValueError:
-                pass
-        return bool(e[3]) and e[3] < now.date().isoformat()
-
-    aired = [e for e in guide if has_aired(e)]
+    aired = [e for e in guide if has_aired(e, now)]
     numbers = {(o[0], o[1]) for o in owned}
     # Sites sometimes number a season differently, so a title or a whole air date also counts as a match.
     guide_titles = Counter(fold(e[2]) for e in guide)
@@ -128,7 +148,7 @@ def compare(owned, guide, now=None):
     row = lambda e: {"season": e[0], "number": e[1], "title": e[2], "aired": e[3]}  # noqa: E731
     regular = {n for n in numbers if n[0]}
     strange = regular - {(e[0], e[1]) for e in guide}
-    coming = next((e for e in guide if e[3] and not has_aired(e)), None)
+    coming = next((e for e in guide if e[3] and not has_aired(e, now)), None)
     return {"new": [row(e) for n, e in enumerate(aired) if not have[n] and n > last],
             "gaps": [row(e) for n, e in enumerate(aired) if not have[n] and n < last],
             "next": row(coming) if coming else None,

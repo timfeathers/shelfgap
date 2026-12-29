@@ -13,7 +13,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from . import episodes as eps
 from . import drives as disks
 from . import __version__
-from . import charts, cleanup, importer, listing, people, records, saved, titles, wanted
+from . import charts, cleanup, importer, listing, mistakes, offers, people, records, saved, surprise, titles, wanted
 from .auth import Auth
 from .filters import Filters
 from .plex import PinSignIn, Plex, PlexError, SignInNeeded
@@ -66,6 +66,8 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 start_check()
                 if store.get("series_checked"):  # only once someone has asked for it
                     start_series()
+                if store.get("offers_checked"):
+                    start_offers()
         except PlexError as e:
             state["error"] = str(e)
         except Exception as e:  # keep the background thread alive, and show the reason
@@ -168,6 +170,34 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             series_state.update(running=True, done=0, total=0, error=None)
         threading.Thread(target=check_series, daemon=True).start()
 
+    # --- where to stream, rent or buy what is missing ----------------------
+
+    offers_state = {"running": False, "done": 0, "total": 0, "error": None}
+
+    def check_offers():
+        try:
+            while True:
+                country = store.get("country")
+                offers.refresh(store, store.get("tmdb_key"), country, lambda done, total: offers_state.update(done=done, total=total))
+                if country == store.get("country"):  # it can change in the meantime
+                    break
+        except importer.NeedKey:
+            offers_state["error"] = "TMDB didn't accept the saved key."
+        except PlexError as e:
+            offers_state["error"] = str(e)
+        except Exception as e:
+            app.logger.exception("Checking where to watch failed")
+            offers_state["error"] = f"The check failed: {type(e).__name__}"
+        finally:
+            offers_state["running"] = False
+
+    def start_offers():
+        with connect_lock:
+            if offers_state["running"] or not store.get("country"):
+                return
+            offers_state.update(running=True, done=0, total=0, error=None)
+        threading.Thread(target=check_offers, daemon=True).start()
+
     def start_sync():
         if not state["running"]:
             state["running"] = True
@@ -206,8 +236,17 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 warm_filters()  # costs nothing while the answers are still there
             time.sleep(300)
 
+    def keep_time():
+        while True:
+            time.sleep(60)
+            try:
+                run_recipes()
+            except Exception:
+                app.logger.exception("Refreshing playlists failed")
+
     if hours > 0:
         threading.Thread(target=keep_fresh, daemon=True).start()
+        threading.Thread(target=keep_time, daemon=True).start()
 
     # --- guards and errors ------------------------------------------------
 
@@ -463,7 +502,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if data.get("tmdb_key"):
             store.set("tmdb_key", str(data["tmdb_key"]).strip())
         try:
-            return jsonify(titles.look_up(wanted_ref(data), store.for_matching(), store.get("tmdb_key")))
+            return jsonify(**titles.look_up(wanted_ref(data), store.for_matching(), store.get("tmdb_key")), country=store.get("country"))
         except importer.NeedKey:
             return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
 
@@ -510,6 +549,18 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
     def show_cleanup():
         return jsonify(**cleanup.report(store.for_matching(), store.files()), reading=not store.get("episode_files_read"))
 
+    @app.get("/api/mistakes")
+    def show_mistakes():
+        return jsonify(titles=mistakes.report(store.for_matching(), store.files(), store.fine()), reading=not store.get("files_read"), episodes=bool(store.get("episode_files_read")))
+
+    @app.post("/api/mistakes/fine")
+    def set_fine():
+        data = body()
+        if type(data.get("key")) is not int:
+            raise ValueError("Expected a title")
+        store.set_fine(data["key"], bool(data.get("on")))
+        return jsonify(ok=True)
+
     @app.get("/api/records")
     def show_records():
         return jsonify(records=records.listing(records_dir), reading=not store.get("episode_files_read"))
@@ -543,6 +594,10 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             found = guide_state["report"] = eps.report(store)
         return jsonify(running=False, error=guide_state["error"], checked=int(store.get("guide_checked", 0)), **found)
 
+    @app.get("/api/upcoming")
+    def upcoming():
+        return jsonify(running=guide_state["running"], checked=int(store.get("guide_checked", 0)), episodes=eps.upcoming(store))
+
     @app.post("/api/missing/check")
     def check_now():
         start_check()
@@ -570,7 +625,50 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     @app.get("/api/wanted")
     def show_wanted():
-        return jsonify(**wanted_state(), titles=wanted.everything(store))
+        found, country = wanted.everything(store), store.get("country")
+        known = store.offers(country) if country else {}
+        for t in found:
+            t["offers"] = known.get(t["marks"][0], {}).get("data")
+        return jsonify(**wanted_state(), titles=found, where=where_state())
+
+    def where_state():
+        return {**offers_state, "checked": int(store.get("offers_checked", 0)), "country": store.get("country"), "services": json.loads(store.get("services", "[]"))}
+
+    @app.get("/api/where")
+    def show_where():
+        return jsonify(where_state())
+
+    @app.get("/api/where/countries")
+    def show_countries():
+        try:
+            found = importer.tmdb_get("watch/providers/regions", store.get("tmdb_key")).get("results") or []
+        except importer.NeedKey:
+            return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
+        return jsonify(countries=sorted(c["iso_3166_1"] for c in found if re.fullmatch(r"[A-Z]{2}", c.get("iso_3166_1") or "")))
+
+    @app.post("/api/where")
+    def set_where():
+        """Choose the country and your own services, and look up what isn't known yet."""
+        data = body()
+        if "country" in data:
+            if not re.fullmatch(r"[A-Z]{2}", str(data["country"])):
+                raise ValueError("Expected a country")
+            store.set("country", data["country"])
+        if "services" in data:
+            if not isinstance(data["services"], list) or len(data["services"]) > 300 or not all(isinstance(s, str) and len(s) <= 100 for s in data["services"]):
+                raise ValueError("Expected a list of services")
+            store.set("services", json.dumps(sorted(set(data["services"]))))
+        if data.get("tmdb_key"):
+            try:
+                importer.tmdb_get("configuration", str(data["tmdb_key"]).strip())
+            except importer.NeedKey:
+                return jsonify(need_key=True, refused=True)
+            store.set("tmdb_key", str(data["tmdb_key"]).strip())
+        if data.get("check") or store.get("offers_checked"):
+            if not store.get("tmdb_key"):
+                return jsonify(need_key=True, refused=False)
+            start_offers()
+        return jsonify(where_state())
 
     @app.post("/api/series/check")
     def check_series_now():
@@ -959,13 +1057,55 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             meta = plex().meta("playlist", key)
             if meta["smart"]:
                 raise ValueError("Plex fills this playlist by itself.")
-            keys = list(dict.fromkeys(usable("playlist", ints(body().get("items")), None, None)[0]))
-            if not keys:
-                raise ValueError("There is nothing to put in it.")
-            meta["items"] = [r["key"] for r in plex().rows("playlist", key)]
-            store.trash_add({**meta, "title": f"{meta['title']} (before refill)"})
-            plex().refill(key, keys)
+            replace(key, meta, ints(body().get("items")))
         return jsonify(ok=True)
+
+    def replace(key, meta, keys, recipe=None):
+        keys = list(dict.fromkeys(usable("playlist", keys, None, None)[0]))
+        if not keys:
+            raise ValueError("There is nothing to put in it.")
+        meta["items"] = [r["key"] for r in plex().rows("playlist", key)]
+        if recipe:
+            store.trash_drop_auto(recipe)
+        if meta["items"]:
+            store.trash_add({**meta, "title": f"{meta['title']} (before refill)", **({"auto": recipe} if recipe else {})})
+        plex().refill(key, keys)
+        return len(keys)
+
+    def run_recipe(r, now):
+        """Roll a recipe and put the result in its playlist. Returns what changes in the recipe."""
+        said = lambda ok, text, **more: {"last": {"at": now, "ok": ok, "said": text}, **more}  # noqa: E731
+        again = surprise.next_time(r["plan"], now)
+        try:
+            if not any(x["kind"] == "playlist" and x["key"] == r["list"] for x in plex().lists()):
+                return said(False, "Its playlist was deleted, so it stopped refreshing.", plan=None, next=None)
+            mix, found = {**surprise.PLAIN, **r["mix"]}, None
+            if mix["more"]:
+                found = filters().find([{"field": c.get("field"), "ids": [i for v in c.get("values") or [] for i in v.get("ids") or []], "not": bool(c.get("not"))} for c in mix["more"]])
+            keys = surprise.roll(mix, store.library()["items"], plex().pick_episodes, found)
+            if not keys:
+                return said(False, "Nothing fits the recipe any more, so the playlist stayed as it was.", next=again)
+            with write_lock:
+                n = replace(r["list"], plex().meta("playlist", r["list"]), keys, r["id"])
+            return said(True, f"Filled with {n} titles.", next=again)
+        except PlexError as e:
+            if isinstance(e, SignInNeeded):
+                state["plex"] = None
+            return said(False, str(e), next=min(again, now + 1800))
+        except (ValueError, KeyError, TypeError) as e:
+            app.logger.exception("Refreshing a playlist failed")
+            return said(False, f"This recipe can't be used ({type(e).__name__}).", next=again)
+
+    def run_recipes(now=None):
+        """Refresh the playlists whose time has come. One that was missed while Shelfgap was off is done once, afterwards."""
+        now = now or int(time.time())
+        if not store.count():
+            return
+        for r in recipes():
+            if r.get("plan") and r.get("list") and r.get("next", 0) <= now:
+                change = run_recipe(r, now)
+                with write_lock:
+                    store.set("recipes", json.dumps([{**x, **change} if x["id"] == r["id"] and x.get("plan") == r["plan"] else x for x in recipes()]))
 
     def recipes():
         return json.loads(store.get("recipes", "[]"))
@@ -982,11 +1122,25 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             raise ValueError("Expected a recipe with a name")
         with write_lock:
             rows = recipes()
-            new = {"id": data["id"] if type(data.get("id")) is int else max((r["id"] for r in rows), default=0) + 1, "name": name, "mix": mix,
+            old = next((r for r in rows if r["id"] == data.get("id")), {})
+            new = {**old, "id": data["id"] if type(data.get("id")) is int else max((r["id"] for r in rows), default=0) + 1, "name": name, "mix": mix,
                    "list": data["list"] if type(data.get("list")) is int else None}
             rows = [new if r["id"] == new["id"] else r for r in rows] if any(r["id"] == new["id"] for r in rows) else [*rows, new]
             if len(rows) > 50:
                 raise ValueError("That is a lot of recipes. Delete one first.")
+            store.set("recipes", json.dumps(rows))
+        return jsonify(recipes=rows)
+
+    @app.post("/api/recipes/<int:number>/plan")
+    def plan_recipe(number):
+        """Refresh a recipe's playlist every day, week or month, or stop doing that."""
+        plan = surprise.check_plan(body().get("plan"))
+        with write_lock:
+            rows = recipes()
+            r = next((r for r in rows if r["id"] == number), None)
+            if not r or plan and not r["list"]:
+                raise ValueError("Make a playlist from this recipe first.")
+            r.update(plan=plan, next=surprise.next_time(plan, int(time.time())) if plan else None, last=None)
             store.set("recipes", json.dumps(rows))
         return jsonify(recipes=rows)
 
@@ -1033,5 +1187,5 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 plex().set_sort(key, old["sort"])
         return jsonify(kind=kind, key=key, missing=len(old["items"]) - len(keys))
 
-    app.sync, app.check_episodes = sync, check_episodes
+    app.sync, app.check_episodes, app.check_offers, app.run_recipes = sync, check_episodes, check_offers, run_recipes
     return app

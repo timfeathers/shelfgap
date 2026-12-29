@@ -14,7 +14,7 @@
   <strong class="brand" title="Version {{ release }}">Shelfgap</strong>
   <button id="nav-library" class="nav">Library</button>
   <button id="nav-import" class="nav">Imported lists</button>
-  <button id="nav-missing" class="nav">Missing episodes</button>
+  <button id="nav-missing" class="nav">Episodes</button>
   <button id="nav-wanted" class="nav">Wanted</button>
   <button id="nav-trash" class="nav">Recently deleted</button>
   <span class="grow"></span>
@@ -36,8 +36,9 @@
         <option value="count">Longest first</option>
         <option value="ready">Ready to add first</option>
       </select>
-      <button id="surprise" class="quiet">Surprise me</button>
       <button id="side-fold" class="quiet"></button>
+      <button id="watch-next" class="quiet" title="The best titles you own and haven't watched, from your combined ranking">Watch next</button>
+      <button id="surprise" class="quiet">Surprise me</button>
     </div>
     <nav id="lists" aria-label="Playlists and collections"></nav>
     <section id="drives" aria-label="Drive space"></section>
@@ -52,6 +53,7 @@
 <script src="{{ url_for('static', filename='look.js') }}?v={{ version }}"></script>
 <script src="{{ url_for('static', filename='explore.js') }}?v={{ version }}"></script>
 <script src="{{ url_for('static', filename='wanted.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='watch.js') }}?v={{ version }}"></script>
 <script src="{{ url_for('static', filename='pages.js') }}?v={{ version }}"></script>
 <script src="{{ url_for('static', filename='ranking.js') }}?v={{ version }}"></script>
 <script src="{{ url_for('static', filename='tools.js') }}?v={{ version }}"></script>

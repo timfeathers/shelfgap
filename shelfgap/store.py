@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS items (
     key INTEGER PRIMARY KEY, type TEXT, title TEXT, sort_title TEXT, year INTEGER,
     section INTEGER, minutes INTEGER, rating REAL, added INTEGER, genres TEXT,
-    watched INTEGER, episodes INTEGER, resolution TEXT, imdb TEXT, tmdb TEXT, tvdb TEXT, original TEXT
+    watched INTEGER, episodes INTEGER, resolution TEXT, imdb TEXT, tmdb TEXT, tvdb TEXT, original TEXT, trouble TEXT
 );
 CREATE INDEX IF NOT EXISTS items_imdb ON items(imdb);
 CREATE INDEX IF NOT EXISTS items_tmdb ON items(tmdb);
@@ -33,10 +33,12 @@ CREATE TABLE IF NOT EXISTS unwanted (mark TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS sources (kind TEXT, key INTEGER, tmdb INTEGER, at INTEGER, news TEXT, PRIMARY KEY (kind, key));
 CREATE TABLE IF NOT EXISTS charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS chart_use (kind TEXT, key INTEGER, chart INTEGER, PRIMARY KEY (kind, key, chart));
+CREATE TABLE IF NOT EXISTS offers (mark TEXT, country TEXT, at INTEGER, data TEXT, PRIMARY KEY (mark, country));
+CREATE TABLE IF NOT EXISTS fine (key INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS ignored (key INTEGER PRIMARY KEY);
 """
 COLUMNS = ("key", "type", "title", "sort_title", "year", "section", "minutes", "rating", "added",
-           "genres", "watched", "episodes", "resolution", "imdb", "tmdb", "tvdb", "original")
+           "genres", "watched", "episodes", "resolution", "imdb", "tmdb", "tvdb", "original", "trouble")
 
 
 class Store:
@@ -59,8 +61,11 @@ class Store:
                             for x in json.loads(r["data"]) if not x.get("left")]
                     n = db.execute("INSERT INTO charts (name,link,at,ranked,tmdb,data) VALUES (?,'',0,0,NULL,?)", (r["name"], json.dumps(rows))).lastrowid
                     db.execute("INSERT INTO chart_use VALUES (?,?,?)", (r["kind"], r["key"], n))
-            if "original" not in [r["name"] for r in db.execute("PRAGMA table_info(items)")]:
-                db.execute("ALTER TABLE items ADD COLUMN original TEXT")
+            columns = [r["name"] for r in db.execute("PRAGMA table_info(items)")]
+            for name in ("original", "trouble"):
+                if name in columns:
+                    continue
+                db.execute(f"ALTER TABLE items ADD COLUMN {name} TEXT")
                 db.execute("DELETE FROM settings WHERE key='synced'")  # read the library again
 
     @contextmanager
@@ -89,7 +94,7 @@ class Store:
             db.execute("DELETE FROM items")
             db.executemany("INSERT INTO sections VALUES (:id,:title,:type)", sections)
             marks = ",".join(":" + c for c in COLUMNS)
-            db.executemany(f"INSERT INTO items VALUES ({marks})", items)
+            db.executemany(f"INSERT INTO items ({','.join(COLUMNS)}) VALUES ({marks})", [{"trouble": None, **i} for i in items])
             db.execute("INSERT OR REPLACE INTO settings VALUES ('synced',?)", (str(int(time.time())),))
 
     def library(self):
@@ -105,7 +110,7 @@ class Store:
     def for_matching(self):
         with self.db() as db:
             return [dict(r) for r in db.execute(
-                "SELECT key,type,title,original,year,section,imdb,tmdb,rating FROM items ORDER BY section,key")]
+                "SELECT key,type,title,original,year,section,imdb,tmdb,rating,trouble FROM items ORDER BY section,key")]
 
     def count(self):
         with self.db() as db:
@@ -286,6 +291,27 @@ class Store:
         with self.db() as db:
             db.executemany("INSERT OR IGNORE INTO unwanted VALUES (?)" if on else "DELETE FROM unwanted WHERE mark=?", [(m,) for m in marks])
 
+    def offers(self, country):
+        """{title: {at, data}}, where data says who streams, rents or sells it in that country."""
+        with self.db() as db:
+            return {r["mark"]: {"at": r["at"], "data": json.loads(r["data"])} for r in db.execute("SELECT * FROM offers WHERE country=?", (country,))}
+
+    def save_offers(self, mark, country, data, now):
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO offers VALUES (?,?,?,?)", (mark, country, now, json.dumps(data)))
+
+    def drop_offers(self, before):
+        with self.db() as db:
+            db.execute("DELETE FROM offers WHERE at<?", (before,))
+
+    def fine(self):
+        with self.db() as db:
+            return {r[0] for r in db.execute("SELECT key FROM fine")}
+
+    def set_fine(self, key, on):
+        with self.db() as db:
+            db.execute("INSERT OR IGNORE INTO fine VALUES (?)" if on else "DELETE FROM fine WHERE key=?", (key,))
+
     def ignored(self):
         with self.db() as db:
             return {r[0] for r in db.execute("SELECT key FROM ignored")}
@@ -309,6 +335,13 @@ class Store:
         with self.db() as db:
             row = db.execute("SELECT data FROM trash WHERE id=?", (trash_id,)).fetchone()
         return json.loads(row[0]) if row else None
+
+    def trash_drop_auto(self, recipe):
+        """A playlist that refreshes by itself keeps only its latest old version, or it would fill the list of deleted ones."""
+        with self.db() as db:
+            for r in db.execute("SELECT id,data FROM trash WHERE data LIKE '%\"auto\"%'").fetchall():
+                if json.loads(r["data"]).get("auto") == recipe:
+                    db.execute("DELETE FROM trash WHERE id=?", (r["id"],))
 
     def trash_drop(self, trash_id):
         with self.db() as db:

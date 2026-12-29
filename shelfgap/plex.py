@@ -36,6 +36,12 @@ def _guid(el, source):
     return None
 
 
+def _trouble(el, own):
+    """What Plex itself says is wrong with a title. own is a library of home videos, where nothing gets matched."""
+    guid = el.get("guid") or ""
+    return "own" if own else " ".join(["unmatched"] * (guid.startswith("local:") or "agents.none:" in guid) + ["poster"] * (not el.get("thumb")))
+
+
 def _files(el, item, section):
     """The files behind a movie or episode. A title can have several versions, each in several parts."""
     return [{"item": item, "section": section, "path": part.get("file"), "size": _int(part.get("size")) or 0,
@@ -175,7 +181,7 @@ class Plex:
                 continue
             sid, kind = int(sec.get("key")), sec.get("type")
             sections.append({"id": sid, "title": sec.get("title"), "type": kind})
-            genres = self._genres(sid, TYPES[kind])
+            genres, own = self._genres(sid, TYPES[kind]), (sec.get("agent") or "").endswith("agents.none")
             for el in self.pages(f"/library/sections/{sid}/all", type=TYPES[kind], includeGuids=1):
                 key = int(el.get("ratingKey"))
                 media = el.find("Media")
@@ -195,7 +201,7 @@ class Plex:
                     "watched": int(watched), "episodes": leaves if kind == "show" else None,
                     "resolution": media.get("videoResolution") if media is not None else None,
                     "imdb": _guid(el, "imdb"), "tmdb": _guid(el, "tmdb"), "tvdb": _guid(el, "tvdb"),
-                    "original": el.get("originalTitle") or ""})
+                    "original": el.get("originalTitle") or "", "trouble": _trouble(el, own)})
                 if len(items) % 250 == 0:
                     progress(len(items))
         progress(len(items))

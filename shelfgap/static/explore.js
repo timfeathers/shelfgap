@@ -118,12 +118,13 @@ async function backFromPerson() {
   const { view, tab, listAt, open } = leavePerson();
   if (view.name === "list") { await openList(open, false, tab); const rows = tab === "missing" ? missRows : listRows; if (rows) rows.at = listAt; }
   else if (view.name === "drive") showDrive(view.path);
-  else if (view.name === "missing") showMissing();
+  else if (view.name === "missing") view.tab === "soon" ? showSoon() : showMissing();
   else if (view.name === "import") importPage(view.tab);
   else if (view.name === "wanted") showGaps();
   else if (view.name === "surprise") surpriseMe();
   else if (view.name === "cleanup") showCleanup();
   else if (view.name === "records") showRecords();
+  else if (view.name === "mistakes") showMistakes();
   else showLibrary();
 }
 function personBar() {
@@ -237,6 +238,7 @@ async function showWanted(ref, key) {
     d.tagline && h("p", { className: "tagline" }, d.tagline),
     h("p", { className: "summary" + (d.summary ? "" : " soft") }, d.summary || "TMDB has no description for this one."),
     h("dl", {}, facts.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+    whereBox(d),
     d.cast.length > 0 && h("section", {}, h("h3", {}, "Cast"), castList(d.cast, person)),
     h("p", { className: "soft small-print" }, "Shelfgap uses the TMDB API but is not endorsed or certified by TMDB."));
   if (d.art) box.classList.add("has-art");

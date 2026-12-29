@@ -121,6 +121,39 @@ async function saveRecipe() {
   Q.recipe = Q.recipes.find((r) => r.name === name)?.id ?? null; surprisePage(); toast(`Saved ${name}. Click it to roll it again.`);
 }
 
+const WEEKDAYS = [...Array(7).keys()].map((n) => new Date(2024, 0, 1 + n).toLocaleDateString(undefined, { weekday: "long" })); // 1 January 2024 was a Monday
+const hourText = (n) => new Date(2024, 0, 1, n).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const planText = (p) => `every ${p.each === "week" ? WEEKDAYS[p.day] : p.each === "month" ? `month on ${p.day > 30 ? "the last day" : `day ${p.day}`}` : "day"} at ${hourText(p.hour)}`;
+const planOf = (l) => l.kind === "playlist" && (Q.recipes || []).find((r) => r.list === l.key && (r.plan || (r.last && !r.last.ok)));
+/** One line for the playlist's own page. */
+function planLine(l) {
+  const r = planOf(l);
+  return r && h("p", { className: r.last && !r.last.ok ? "error" : "" }, r.plan ? `Refreshes ${planText(r.plan)} from the recipe ${r.name}.` : "", r.last && !r.last.ok ? ` ${r.last.said}` : "", " ", h("button", { className: "link", onclick: () => planRecipe(r) }, "Change"));
+}
+/** Choose when a recipe refills its playlist. For something not saved yet, make gives the recipe with its playlist first. */
+function planRecipe(r, make) {
+  const now = new Date(), plan = { each: "week", day: 4, hour: 17, ...(r?.plan || {}) }, error = h("p", { className: "error", role: "alert" }), days = h("span", {}), said = h("p", { className: "soft" });
+  const pick = (label, options, value, then) => h("select", { "aria-label": label, onchange: (e) => { then(e.target.value); draw(); } }, options.map(([v, t]) => h("option", { value: v, selected: String(v) === String(value) }, t)));
+  const draw = () => { days.replaceChildren(...(plan.each === "week" ? [pick("Day", WEEKDAYS.map((t, n) => [n, t]), plan.day, (v) => { plan.day = +v; })] : plan.each === "month" ? [pick("Day", [...Array(31).keys()].map((n) => [n + 1, n === 30 ? "Last day" : `Day ${n + 1}`]), plan.day, (v) => { plan.day = +v; })] : [])); };
+  const each = pick("How often", [["day", "Every day"], ["week", "Every week"], ["month", "Every month"]], plan.each, (v) => { plan.each = v; plan.day = v === "week" ? 4 : 1; });
+  const save = async (on) => {
+    error.textContent = "";
+    try {
+      const it = r?.list ? r : await make();
+      if (!it) return;
+      Q.recipes = (await api(`/api/recipes/${it.id}/plan`, "POST", { plan: on ? { ...plan, zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" } : null })).recipes;
+      closeDialog(); if (S.view.name === "surprise") drawMix(); else if (S.view.name === "list") await openList(S.open || S.view);
+      toast(on ? `${it.name} now refreshes ${planText(plan)}.` : `${it.name} no longer refreshes by itself.`);
+    } catch (e) { error.textContent = e.message; }
+  };
+  dialog(h("form", { onsubmit: (e) => { e.preventDefault(); holding(() => save(true)); } }, h("h2", {}, "Refresh by itself"),
+    h("p", {}, "Shelfgap rolls this recipe again at the time you choose and replaces everything in its playlist. The version before is kept in Recently deleted."),
+    h("div", { className: "line" }, each, days, pick("Time", [...Array(24).keys()].map((n) => [n, hourText(n)]), plan.hour, (v) => { plan.hour = +v; })), said, error,
+    h("div", { className: "buttons" }, r?.plan && h("button", { type: "button", onclick: () => holding(() => save(false)) }, "Stop refreshing"), h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, r?.list ? "Save" : "Make playlist and save"))));
+  if (r?.next && r.plan) said.textContent = `Next on ${new Date(r.next * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`; else if (!r?.list) said.textContent = "It saves your choices as a recipe and makes the playlist from what you see now.";
+  draw();
+}
+
 // --- the page ----------------------------------------------------------------
 async function surpriseMe() {
   S.view = { name: "surprise" }; S.target = null; document.body.classList.remove("show-side"); drawSide();
@@ -162,7 +195,7 @@ function surprisePage() {
   const none = h("div", { className: "empty", hidden: true }, h("h1", {}, "Nothing fits"), h("p", {}, "Loosen something on the left: another mood, a lower rating, or titles you have already watched."));
   mixParts = { panel, name, said, act, none, typed: false, genresOpen: mine.open };
   $("main").replaceChildren(h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, "Surprise me"), h("p", { className: "soft" }, "Picked by chance from your own library, using the genres, ratings, lengths and watch history that Plex keeps. Nothing is looked up online.")),
-    Q.recipes.length > 0 && h("div", { className: "chips" }, Q.recipes.map((r) => h("span", { className: "chip" }, h("button", { title: "Load and roll", "aria-pressed": String(r.id === Q.recipe), onclick: () => useRecipe(r) }, r.name), h("button", { className: "off", "aria-label": `Delete the recipe ${r.name}`, onclick: async () => { await recipeCall(`/api/recipes/${r.id}`, "DELETE"); if (Q.recipe === r.id) Q.recipe = null; surprisePage(); } }, "✕"))))),
+    Q.recipes.length > 0 && h("div", { className: "chips" }, Q.recipes.map((r) => h("span", { className: "chip" }, h("button", { title: "Load and roll", "aria-pressed": String(r.id === Q.recipe), onclick: () => useRecipe(r) }, r.plan ? `↻ ${r.name}` : r.name), h("button", { className: "off", "aria-label": `Delete the recipe ${r.name}`, onclick: async () => { if (r.plan && !(await ask(`Delete the recipe ${r.name}?`, "Its playlist stays, but it no longer refreshes by itself.", "Delete", true))) return; await recipeCall(`/api/recipes/${r.id}`, "DELETE"); if (Q.recipe === r.id) Q.recipe = null; surprisePage(); } }, "✕"))))),
   h("div", { className: "surprise" }, panel, h("div", { className: "mixed" }, h("div", { className: "bar tools" }, said, h("button", { className: "primary", onclick: roll }, "Roll again"), viewBar(() => mixRows)), mixRows.el, none, act)));
   panel.scrollTop = top;
   drawMix(true);
@@ -175,6 +208,15 @@ function drawMix(start) {
   const recipe = Q.recipes.find((r) => r.id === Q.recipe), linked = recipe?.list && S.lists.find((l) => l.kind === "playlist" && l.key === recipe.list), keys = () => Q.picked.map((x) => x.key), off = !n || Q.busy;
   const done = async (key, text) => { await loadLists(); await openList({ kind: "playlist", key }); toast(text); };
   act.replaceChildren(name, h("button", { onclick: saveRecipe }, recipe && recipe.name === name.value.trim() ? "Update recipe" : "Save as recipe"), h("span", { className: "grow" }),
+    h("button", { disabled: !recipe?.plan && off, title: "Rolls again every day, week or month", onclick: () => planRecipe(linked ? recipe : null, async () => {
+      const title = name.value.trim();
+      if (!title) { closeDialog(); toast("Give the playlist a name first."); return null; }
+      const r = await api("/api/lists", "POST", { kind: "playlist", title, items: keys(), keep_order: true }, `Creating ${title}…`);
+      await loadLists();
+      const same = Q.recipes.find((x) => x.name === title);
+      Q.recipes = (await api("/api/recipes", "POST", { id: same?.id, name: title, mix: Q.mix, list: r.key })).recipes;
+      const made = Q.recipes.find((x) => x.name === title); Q.recipe = made.id; return made;
+    }) }, linked && recipe.plan ? `Refreshes ${planText(recipe.plan)}` : "Refresh by itself"),
     linked ? h("button", { disabled: off, title: "Replaces everything in that playlist. The old one goes to Recently deleted.", onclick: () => attempt(async () => { await api(`/api/lists/playlist/${linked.key}/refill`, "POST", { items: keys() }, `Refilling ${linked.title}…`); await done(linked.key, `Refilled ${linked.title}. The old version is in Recently deleted.`); }) }, `Refill ${linked.title}`) : "",
     h("button", { className: "primary", disabled: off, onclick: () => attempt(async () => {
       const title = name.value.trim();

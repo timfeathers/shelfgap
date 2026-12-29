@@ -1,7 +1,7 @@
 "use strict";
 // Two pages under Drives in the side panel: where space could be won back, and the saved library record.
-const drivePages = () => [["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords]].map(([name, text, go]) =>
-  h("button", { className: "drive tool", "aria-current": S.view.name === name ? "page" : null, onclick: go }, text));
+const drivePages = () => [["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords], ["mistakes", "Titles to fix", showMistakes]].map(([name, text, go]) =>
+  h("button", { className: "drive tool", "data-tool": name, "aria-current": S.view.name === name ? "page" : null, onclick: go }, text));
 async function toolPage(name, url, draw) {
   const view = { name };
   S.view = view; S.target = null; document.body.classList.remove("show-side"); drawSide(); loadDrives();
@@ -57,6 +57,32 @@ function drawCleanup(d) {
     h("div", { className: "bar" }, tabs, h("input", { type: "search", value: C.q, placeholder: "Find a title", "aria-label": "Find a title", oninput: (e) => { C.q = e.target.value; draw(); } }),
       h("select", { "aria-label": "Type", onchange: (e) => { C.kind = e.target.value; draw(); } }, ...[["", "Movies and shows"], ["movie", "Movies"], ["show", "TV shows"]].map(([v, t]) => h("option", { value: v, selected: C.kind === v }, t))), viewBar(() => table)),
     h("div", { className: "bar tools" }, note), table.el, empty, foot);
+  draw();
+}
+
+// --- titles to fix -------------------------------------------------------------
+const E = { tab: "", q: "" };
+const showMistakes = () => toolPage("mistakes", "/api/mistakes", drawMistakes);
+function drawMistakes(d) {
+  const TABS = { doubt: ["Maybe the wrong match", "The file or folder says something else than Plex shows. If Plex is right, for example because the title is translated, choose It's right."],
+    unmatched: ["Not matched", "Plex doesn't know what these are, so they have no details, cast or rating. Renaming the file to the title and year often helps."],
+    poster: ["No poster", "Plex has no picture for these. Refreshing their details in Plex usually finds one, or choose one there."], fine: ["Marked as right", "The ones you said are right."] };
+  const all = d.titles.filter((t) => S.byKey.has(t.key)), of = (tab) => all.filter((t) => (tab === "fine" ? t.fine : !t.fine && t[tab])), tabs = h("div", { className: "tabs" }), note = h("p", { className: "soft" });
+  if (!E.tab || (E.tab !== "fine" && !of(E.tab).length)) E.tab = ["doubt", "unmatched", "poster"].find((k) => of(k).length) || "doubt";
+  const visible = () => of(E.tab).filter((t) => S.byKey.get(t.key).find.includes(fold(E.q)) || fold(t.doubt?.file || "").includes(fold(E.q))).sort((a, b) => !!b.doubt?.far - !!a.doubt?.far || byName.compare(S.byKey.get(a.key).title, S.byKey.get(b.key).title));
+  const rows = new Rows((t) => {
+    const i = S.byKey.get(t.key), about = t.doubt && E.tab !== "poster" ? `${i.type === "show" ? "The folder" : "The file"} says ${t.doubt.said} (${t.doubt.year})` : [t.unmatched && "not matched", t.poster && "no poster"].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()), place = S.sections.find((s) => s.id === i.section)?.title;
+    return h("div", { className: "row", "data-more": i.key }, poster(i.key), h("div", { className: "what" }, opener(i.key, i.title + (i.year ? ` (${i.year})` : "")), h("div", { className: "s", title: t.doubt?.file || about }, [about, place].filter(Boolean).join(" · "))),
+      h("button", { "data-f": "r" + i.key, onclick: () => attempt(async () => { await api("/api/mistakes/fine", "POST", { key: t.key, on: !t.fine }); t.fine = !t.fine; draw(true); toast(t.fine ? `${i.title} is marked as right.` : `${i.title} is back on the list.`); }) }, t.fine ? "Put back" : "It's right"));
+  });
+  const empty = h("div", { className: "empty", hidden: true }, h("h1", {}, "Nothing here"), h("p", {}, d.reading ? "Shelfgap is still reading your files from Plex. Come back in a few minutes." : "Nothing to fix in this group."));
+  const draw = (stay) => {
+    const data = visible();
+    tabs.replaceChildren(...Object.entries(TABS).map(([k, [name]]) => h("button", { "aria-pressed": String(E.tab === k), onclick: () => { E.tab = k; draw(); } }, `${name} ${of(k).length.toLocaleString()}`)));
+    note.textContent = TABS[E.tab][1]; empty.hidden = data.length > 0; rows.el.hidden = !data.length; rows.set(data, stay ? undefined : 0);
+  };
+  $("main").replaceChildren(h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, "Titles to fix"), h("p", { className: "soft" }, "Click a title, then Open in Plex. There, the ⋮ menu has Fix Match and Refresh Metadata. This page follows after the next Refresh library."))),
+    h("div", { className: "bar" }, tabs, h("input", { type: "search", value: E.q, placeholder: "Find a title or file", "aria-label": "Find a title or file", oninput: (e) => { E.q = e.target.value; draw(); } }), viewBar(() => rows)), h("div", { className: "bar tools" }, note), rows.el, empty);
   draw();
 }
 

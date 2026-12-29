@@ -1,6 +1,6 @@
 "use strict";
 // The Wanted page: everything you're missing in one list, and movies missing from a series.
-const G = { tab: "all", data: null, q: "", from: "", kind: "", sort: "most", show: "now", own: "", order: "few" };
+const G = { tab: "all", data: null, q: "", from: "", kind: "", sort: "most", show: "now", own: "", order: "few", where: "" };
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 let wantedTimer;
 async function showGaps(tab, keep) {
@@ -10,6 +10,7 @@ async function showGaps(tab, keep) {
   await attempt(async () => {
     const asked = G.tab, d = await api(asked === "all" ? "/api/wanted" : "/api/series");
     if (S.view.name !== "wanted" || G.tab !== asked) return;
+    if (d.where) Object.assign(W, { country: d.where.country, services: d.where.services });
     G.data = d; drawGaps(keep);
   });
 }
@@ -55,7 +56,7 @@ const gapFind = (label, then) => h("input", { type: "search", value: G.q, placeh
 function drawWanted(at) {
   const d = G.data, count = h("span", { className: "soft" }), newest = (t) => t.date || String(t.year || "");
   const visible = () => {
-    const q = fold(G.q), out = d.titles.filter((t) => t.skip === (G.from === "skip") && (!G.from || G.from === "skip" || t.from.some((f) => f.type === G.from)) && (!G.kind || (t.kind === "show") === (G.kind === "show"))
+    const q = fold(G.q), out = d.titles.filter((t) => t.skip === (G.from === "skip") && (!G.from || G.from === "skip" || t.from.some((f) => f.type === G.from)) && (!G.kind || (t.kind === "show") === (G.kind === "show")) && OFFERS[G.where][1](t.offers)
       && (!q || fold(`${t.title} ${t.from.map((f) => f.name).join(" ")}`).includes(q)));
     const title = (a, b) => byName.compare(a.title, b.title), rated = (t) => (t.votes >= 20 ? t.score : 0);
     const by = { most: (a, b) => b.from.length - a.from.length || rated(b) - rated(a) || title(a, b), rated: (a, b) => rated(b) - rated(a) || title(a, b), new: (a, b) => newest(b).localeCompare(newest(a)) || title(a, b), title };
@@ -63,20 +64,20 @@ function drawWanted(at) {
   };
   const redraw = (keepAt) => { const data = visible(); count.textContent = plural(data.length, "title"); empty.hidden = data.length > 0; gapRows.el.hidden = !data.length; gapRows.set(data, keepAt ? undefined : 0); };
   gapRows = new Rows((t) => {
-    const about = t.from.length > 1 ? `Wanted by ${t.from.length}: ${names(t.from.map((f) => f.name), 3)}` : t.from[0].name;
+    const about = t.from.length > 1 ? `Wanted by ${t.from.length}: ${names(t.from.map((f) => f.name), 3)}` : t.from[0].name, can = offerText(t.offers);
     return wanted(t, h("div", { className: "row" }, t.poster ? tmdbCover(t.poster) : wantedCover(t),
-      h("div", { className: "what" }, opener("w" + t.marks[0], (t.title || t.imdb || "Unknown title") + (t.year ? ` (${t.year})` : "")), h("div", { className: "s", title: t.from.map((f) => f.name).join(", ") }, about)),
+      h("div", { className: "what" }, opener("w" + t.marks[0], (t.title || t.imdb || "Unknown title") + (t.year ? ` (${t.year})` : "")), h("div", { className: "s", title: t.from.map((f) => f.name).join(", ") }, can && h("span", { className: mineOf(t.offers).length ? "can mine" : "can" }, can), can && " · ", about)),
       h("span", { className: "num" }, t.votes >= 20 ? `★ ${t.score.toFixed(1)}` : ""),
       h("button", { onclick: () => attempt(async () => { await setUnwanted(t.marks, !t.skip); t.skip = !t.skip; redraw(true); }) }, t.skip ? "Put back" : "Don't need")));
   });
   const csv = (v) => { const t = String(v ?? ""); return `"${(/^[=+\-@]/.test(t) ? "'" + t : t).replace(/"/g, '""')}"`; };
-  const save = () => download("wanted.csv", "\ufeffTitle,Year,Type,IMDb ID,TMDB ID,Wanted by\n" + visible().map((t) => [t.title, t.year, t.kind === "show" ? "TV show" : "Movie", t.imdb, t.tmdb, t.from.map((f) => f.name).join("; ")].map(csv).join(",")).join("\n") + "\n");
+  const save = () => download("wanted.csv", "\ufeffTitle,Year,Type,IMDb ID,TMDB ID,Wanted by,Stream,Free,Rent,Buy\n" + visible().map((t) => [t.title, t.year, t.kind === "show" ? "TV show" : "Movie", t.imdb, t.tmdb, t.from.map((f) => f.name).join("; "), ...["stream", "free", "rent", "buy"].map((k) => (t.offers?.[k] || []).join("; "))].map(csv).join(",")).join("\n") + "\n");
   const empty = h("div", { className: "empty", hidden: true }, h("h1", {}, "Nothing here"), h("p", {}, "This page collects what is missing from the lists you import, from movie series, and from people you keep. To keep a person, open their page, choose Movies you don't have and tick Keep in Wanted."));
-  $("main").replaceChildren(gapTabs(count, h("button", { onclick: save }, "Save as CSV"), d.checked > 0 && !d.running ? h("button", { onclick: () => checkSeries() }, "Check now") : ""), gapState(),
+  $("main").replaceChildren(gapTabs(count, h("button", { onclick: save }, "Save as CSV"), d.checked > 0 && !d.running ? h("button", { onclick: () => checkSeries() }, "Check now") : ""), gapState(), whereState(),
     h("div", { className: "bar" }, gapFind("Find a title, list, series or person", () => redraw()),
       gapPick("from", "Wanted by", [["", "Wanted by anything"], ["list", "Wanted by a list"], ["series", "Missing from a series"], ["person", "By people you keep"], ["skip", "Don't need"]], () => redraw()),
       gapPick("kind", "Type", [["", "Movies and shows"], ["movie", "Movies"], ["show", "TV shows"]], () => redraw()),
-      gapPick("sort", "Sort", [["most", "Most wanted first"], ["rated", "Best rated"], ["new", "Newest first"], ["title", "By title"]], () => redraw()), viewBar(() => gapRows)), gapRows.el, empty);
+      gapPick("sort", "Sort", [["most", "Most wanted first"], ["rated", "Best rated"], ["new", "Newest first"], ["title", "By title"]], () => redraw()), d.where.checked > 0 && gapPick("where", "Where to watch", Object.entries(OFFERS).map(([k, [t]]) => [k, t]), () => redraw()), d.where.checked > 0 && h("button", { onclick: () => whereSettings() }, "My services"), viewBar(() => gapRows)), gapRows.el, empty, d.where.checked > 0 ? h("div", { className: "bar credit" }, creditJustWatch()) : "");
   redraw(); if (at) gapRows.at = at;
 }
 

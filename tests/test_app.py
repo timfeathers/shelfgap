@@ -458,3 +458,31 @@ def test_fewest_moves():
         now.remove(entry)
         now.insert(now.index(before) + 1 if before else 0, entry)
     assert now == want
+
+
+def test_a_playlist_that_refreshes_by_itself(app, c, lib):
+    first = c.make(kind="playlist", title="t-every-week", items=[lib["movies"][0]["key"]], keep_order=True)["key"]
+    mix = {"what": "show", "floor": 0, "unwatched": False, "by": "count", "count": 4, "run": 2}
+    r = c.call("POST", "/api/recipes", {"name": "Weekly", "mix": mix})["recipes"][-1]
+    plan = {"each": "week", "day": 4, "hour": 17, "zone": "Europe/Berlin"}
+    c.call("POST", f"/api/recipes/{r['id']}/plan", {"plan": plan}, 400)  # it has no playlist yet
+    c.call("POST", "/api/recipes", {**r, "list": first})
+    r = c.call("POST", f"/api/recipes/{r['id']}/plan", {"plan": plan})["recipes"][-1]
+    app.run_recipes(r["next"] - 1)
+    assert len(c.keys("playlist", first)) == 1  # not yet
+    for turn in range(2):
+        app.run_recipes(r["next"])
+        assert len(c.keys("playlist", first)) == 4
+        r = next(x for x in c.call("GET", "/api/recipes")["recipes"] if x["id"] == r["id"])
+        assert r["last"]["ok"] and r["next"] > r["last"]["at"]
+    assert len([t for t in c.call("GET", "/api/trash")["trash"] if t["title"] == "t-every-week (before refill)"]) == 1
+    # Saving the recipe again keeps the schedule, and an empty result leaves the playlist alone.
+    c.call("POST", "/api/recipes", {"id": r["id"], "name": "Weekly", "mix": {**mix, "want": ["Nothing"]}, "list": first})
+    app.run_recipes(r["next"])
+    r = next(x for x in c.call("GET", "/api/recipes")["recipes"] if x["id"] == r["id"])
+    assert not r["last"]["ok"] and r["plan"] == plan and len(c.keys("playlist", first)) == 4
+    c.call("DELETE", f"/api/lists/playlist/{first}")
+    app.run_recipes(r["next"])
+    r = next(x for x in c.call("GET", "/api/recipes")["recipes"] if x["id"] == r["id"])
+    assert r["plan"] is None and "deleted" in r["last"]["said"]
+    c.call("DELETE", f"/api/recipes/{r['id']}")

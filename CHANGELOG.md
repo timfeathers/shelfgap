@@ -1,5 +1,13 @@
 # Changes
 
+## 1.3.0
+
+- **Watch next:** the best titles of your combined ranking that you own and haven't watched.
+- **Where to watch:** see which services stream, rent or sell a title you don't have, in your country. **Wanted** can show it for everything at once, and only what is on the services you have. The data comes from JustWatch by way of TMDB.
+- **Playlists that refresh by themselves:** a Surprise me recipe can refill its playlist every day, week or month.
+- **Coming up:** new episodes of the shows you own, by date. It is under **Episodes**, next to the missing ones.
+- **Titles to fix:** what Plex didn't match, may have matched to something else than the file says, or has no poster for.
+
 ## 1.2.0
 
 - **Import from an address:** paste the address of the page a list is on, or many addresses at once. Lists spread over several pages can be read to the end. If a site doesn't let programs read it, you can still paste its list.
