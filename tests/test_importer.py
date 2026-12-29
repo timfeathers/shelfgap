@@ -124,3 +124,61 @@ def test_tmdb(monkeypatch):
     assert calls[0] == ({"page": 1, "api_key": "short"}, None)
     importer.tmdb_list(28, "x" * 200)
     assert calls[-1] == ({"page": 2}, {"Authorization": "Bearer " + "x" * 200})
+
+
+# --- text with more in it than titles. All of it is made up. ---------------------------------
+
+FILMS = [("Amber Harbor", 1972), ("The Silent Orchard", 1994), ("300", 2006), ("Paper Empire: The Return", 2011), ("Winter, Again", 1988),
+         ("1917", 2019), ("Blue Signal 2049", 2017), ("M", 1931), ("Who Took the Garden?", 1966), ("12 Quiet Lanterns", 1957)]
+PLOT = "A tired captain is forced to leave the harbor in 1936, and nobody remembers why it mattered."
+
+
+def owned(part=1):
+    """The library: some of the films, and others that share words with the text around them."""
+    return [item(n, t, y) for n, (t, y) in enumerate(FILMS) if n % 10 < 10 * part] + [item(50, "Drama", 1999), item(51, "The Captain", 1936)]
+
+
+def films(text, part=1):
+    entries, left = importer.read(text, owned(part))
+    return [(e["title"], e["year"]) for e in entries], [x["text"] for x in left]
+
+
+def page(entry, head="The 10 Best Films\nBy Ines Marsh\nWe asked our critics to name their favorites. Here they are.\n\n", tail="\nRelated articles\nNewsletter"):
+    return head + "\n".join(entry(n, t, y) for n, (t, y) in enumerate(FILMS, 1)) + tail
+
+
+LAYOUTS = {
+    "rank, title and year apart": lambda n, t, y: f"#{n}\n{t}\n({y})\n9{n % 10}%\nConsensus: {PLOT}\nStarring: Mara Voss, Otto Lindqvist\nDirected By: Lena Dolan\n",
+    "countdown": lambda n, t, y: f"{11 - n}. “{t}” ({y})\nDir. Otto Marsh\n{PLOT}",
+    "heading and labels": lambda n, t, y: f"{t}\n\nYear: {y}\nDirector: Mara Voss\n\n{PLOT}\n",
+    "facts under the title": lambda n, t, y: f"{t}\n{y} ‧ Drama ‧ 1h 5{n % 10}m\n★ 7.{n % 10}\n{PLOT}\nAdd to list",
+    "year above": lambda n, t, y: f"{y}\n{t}\n{PLOT}",
+    "markdown": lambda n, t, y: f"## {n}. [{t}](https://example.com/{n}) ({y})\n\n**Director:** Mara Voss\n\n{PLOT}\n",
+}
+
+
+def test_titles_inside_a_page():
+    for name, entry in LAYOUTS.items():
+        for part in (1, 0.3):
+            got, left = films(page(entry), part)
+            assert got == FILMS, (name, part)
+            assert "By Ines Marsh" in left and (PLOT in left or "Consensus: " + PLOT in left), name
+    statuses = [m["status"] for m in match(importer.read(page(LAYOUTS["rank, title and year apart"]), owned())[0], owned())]
+    assert statuses == ["owned"] * 10
+
+
+def test_titles_with_a_director():
+    for entry in (lambda n, t, y: f"{n}\t{t}\tMara Voss\t{y}", lambda n, t, y: f"{t} – Mara Voss – {y}", lambda n, t, y: f"Mara Voss: {t} ({y})", lambda n, t, y: f"{t} by Mara Voss ({y})"):
+        assert films(page(entry, "", ""))[0] == FILMS
+
+
+def test_a_list_in_one_line():
+    three = [("Amber Harbor", 1972), ("300", 2006), ("The Silent Orchard", 1994)]
+    assert films("My favorites are Amber Harbor (1972), 300 (2006) and The Silent Orchard (1994).")[0] == three
+    assert [t for t, _ in films("1. Amber Harbor 2. 300 3. The Silent Orchard")[0]] == [t for t, _ in three]
+    assert [t for t, _ in films("Amber Harbor, 300, Other Thing, M")[0]] == ["Amber Harbor", "300", "Other Thing", "M"]
+
+
+def test_every_line_can_still_be_a_title():
+    entries, left = importer.read(f"{PLOT}\n300\n\nM", owned(), plain=True)
+    assert [e["title"] for e in entries] == [PLOT, "300", "M"] and not left

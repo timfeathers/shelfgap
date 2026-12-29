@@ -2,6 +2,8 @@
 import json
 import random
 import threading
+from bisect import bisect_left
+from concurrent.futures import ThreadPoolExecutor
 
 import plexapi
 import requests
@@ -90,6 +92,20 @@ def _label(el):
     else:
         row["entry"] = row["key"]
     return row
+
+
+def moves(now, want):
+    """The fewest moves that turn the order now into want, as [(entry, the one before it)]. Both hold the same entries."""
+    at, tails, ends, back = {e: n for n, e in enumerate(now)}, [], [], {}
+    for e in want:  # the longest run that is in the right order already can stay where it is
+        n = bisect_left(tails, at[e])
+        tails[n:n + 1], ends[n:n + 1] = [at[e]], [e]
+        back[e] = ends[n - 1] if n else None
+    stay, e = set(), ends[-1] if ends else None
+    while e is not None:
+        stay.add(e)
+        e = back[e]
+    return [(e, want[n - 1] if n else None) for n, e in enumerate(want) if e not in stay]
 
 
 class Plex:
@@ -239,7 +255,8 @@ class Plex:
         rows = self.rows("playlist", key)
         self.remove("playlist", key, [r["entry"] for r in rows if r["key"] not in set(keys)])
         entry = {r["key"]: r["entry"] for r in rows}
-        self.arrange("playlist", key, [entry[k] for k in keys if k in entry])
+        want = [entry[k] for k in keys if k in entry]
+        self.arrange("playlist", key, [r["entry"] for r in rows if r["entry"] in set(want)], want)
 
     def existing(self, keys):
         """The given keys that Plex still has, in the same order."""
@@ -318,10 +335,10 @@ class Plex:
 
     def lists(self):
         out = [self._meta("playlist", el) for el in self.pages("/playlists", playlistType="video")]
-        for sec in self.call("/library/sections"):
-            if sec.get("type") in ("movie", "show"):
-                for el in self.pages(f"/library/sections/{sec.get('key')}/collections"):
-                    out.append({**self._meta("collection", el), "section": int(sec.get("key"))})
+        sections = [int(sec.get("key")) for sec in self.call("/library/sections") if sec.get("type") in ("movie", "show")]
+        with ThreadPoolExecutor(4) as pool:
+            for sid, found in zip(sections, pool.map(lambda s: list(self.pages(f"/library/sections/{s}/collections")), sections)):
+                out += [{**self._meta("collection", el), "section": sid} for el in found]
         return out
 
     def meta(self, kind, key):
@@ -429,15 +446,13 @@ class Plex:
     def keep_order(self, key, keys):
         """Show a collection in exactly this order."""
         self.set_sort(key, 2)
-        if [r["key"] for r in self.rows("collection", key)] != keys:
-            self.arrange("collection", key, keys)
+        now = [r["key"] for r in self.rows("collection", key)]
+        self.arrange("collection", key, now, [k for k in keys if k in set(now)])
 
-    def arrange(self, kind, key, entries):
-        previous = None
-        for entry in entries:
+    def arrange(self, kind, key, now, want):
+        for entry, previous in moves([e for e in now if e in set(want)], want):
             args = {"after": previous} if previous else {}
             self.call(f"{self._path(kind, key)}/items/{entry}/move", "put", **args)
-            previous = entry
 
     def delete(self, kind, key):
         self.call(self._path(kind, key), "delete")

@@ -9,7 +9,7 @@ import time
 import pytest
 
 from shelfgap.app import create_app
-from shelfgap.plex import Plex
+from shelfgap.plex import Plex, moves
 
 URL = os.environ.get("PLEX_TEST_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="PLEX_TEST_URL is not set")
@@ -438,3 +438,23 @@ def test_recipes(c):
     assert r["list"] == 5 and c.call("GET", "/api/recipes")["recipes"] == [r]
     c.call("POST", "/api/recipes", {"name": "", "mix": {}}, 400)
     assert c.call("DELETE", f"/api/recipes/{r['id']}")["recipes"] == []
+
+
+def test_pressing_create_twice_makes_one_list(c, lib):
+    data = {"kind": "playlist", "title": "t-twice", "items": [lib["movies"][0]["key"]]}
+    first = c.make(**data)
+    assert c.call("POST", "/api/lists", data, 201) == first
+    assert sum(x["title"] == "t-twice" for x in c.call("GET", "/api/lists")["lists"]) == 1
+    assert c.make(**{**data, "items": [lib["movies"][1]["key"]]})["key"] != first["key"]
+    c.call("DELETE", f"/api/lists/playlist/{first['key']}")
+    assert c.make(**data)["key"] != first["key"]
+
+
+def test_fewest_moves():
+    assert moves([1, 2, 3, 4, 5], [1, 2, 5, 3, 4]) == [(5, 2)]
+    assert moves([3, 1, 2], [1, 2, 3]) == [(3, 2)] and moves([1, 2], [1, 2]) == [] and moves([], []) == []
+    now, want = [4, 2, 9, 7, 1], [1, 9, 2, 4, 7]
+    for entry, before in moves(now, want):
+        now.remove(entry)
+        now.insert(now.index(before) + 1 if before else 0, entry)
+    assert now == want

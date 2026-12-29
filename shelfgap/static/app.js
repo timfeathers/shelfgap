@@ -25,7 +25,12 @@ const time = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
 const same = (a, b) => a && b && a.kind === b.kind && a.key === b.key;
 const path = (l) => `/api/lists/${l.kind}/${l.key}`;
 
-async function api(url, method = "GET", data) {
+/** say: what to show while it runs, or false to show nothing. Without it, "Working…" shows if the user just did something. */
+async function api(url, method = "GET", data, say) {
+  const done = say || (say !== false && Date.now() - touched < 1500) ? busy(say) : () => {};
+  try { return await call(url, method, data); } finally { done(); }
+}
+async function call(url, method, data) {
   let r;
   try {
     r = await fetch(url, { method, headers: { "X-Shelfgap": "1", ...(data ? { "Content-Type": "application/json" } : {}) }, body: data && JSON.stringify(data) });
@@ -46,7 +51,7 @@ function toast(text, label, act) {
   toastTimer = setTimeout(() => box.classList.remove("show"), label ? 12000 : 5000);
 }
 async function attempt(work) {
-  try { return await work(); } catch (e) { toast(e.message); }
+  try { return await holding(work); } catch (e) { toast(e.message); }
 }
 function dialog(...kids) {
   const d = $("dialog");
@@ -125,7 +130,7 @@ let detailsFor;
 async function showDetails(key, back) {
   const wanted = detailsFor = {};
   await attempt(async () => {
-    const d = await api("/api/details/" + key);
+    const d = await api("/api/details/" + key, "GET", undefined, "Opening the details…");
     if (detailsFor === wanted) drawDetails(d, back);
   });
 }
@@ -387,8 +392,7 @@ function confirmShows(list, items) {
 async function addTo(list, items) {
   if (!(await confirmShows(list, items))) return;
   await attempt(async () => {
-    toast(`Adding to ${list.title}…`);
-    const r = await api(path(list) + "/items", "POST", { items: items.map((i) => i.key) });
+    const r = await api(path(list) + "/items", "POST", { items: items.map((i) => i.key) }, `Adding ${items.length === 1 ? items[0].title : plural(items.length, "title")} to ${list.title}…`);
     S.picked.clear();
     if (same(list, S.target)) await loadTarget();
     if (S.view.name === "library") refilter(S.libAt);
@@ -440,7 +444,7 @@ function newList(items = [], name = "") {
     }
     save.disabled = true; error.textContent = "";
     try {
-      const r = await api("/api/lists", "POST", { ...list, title: title.value, items: items.map((i) => i.key) });
+      const r = await api("/api/lists", "POST", { ...list, title: title.value, items: items.map((i) => i.key) }, `Creating ${title.value.trim()}…`);
       closeDialog(); S.picked.clear(); await loadLists();
       const made = S.lists.find((l) => l.kind === list.kind && l.key === r.key) || { ...list, key: r.key, title: title.value };
       await openList(made);
@@ -454,7 +458,7 @@ function newList(items = [], name = "") {
 }
 async function chooseEpisodes(show) {
   await attempt(async () => {
-    const { seasons } = await api(`/api/shows/${show.key}/episodes`);
+    const { seasons } = await api(`/api/shows/${show.key}/episodes`, "GET", undefined, "Loading the episodes…");
     const chosen = new Map(), go = h("button", { className: "primary", type: "button" });
     const sync = () => { go.disabled = !chosen.size; go.textContent = chosen.size ? `Add ${plural(chosen.size, "episode")}` : "Add"; };
     const parts = seasons.map((s) => {
@@ -609,7 +613,7 @@ async function addFound(l, list) {
   const items = list.map((t) => S.byKey.get(t.keys[0])).filter(Boolean);
   if (!(await confirmShows(l, items))) return;
   await attempt(async () => {
-    const r = await api(`/api/saved/${l.kind}/${l.key}/add`, "POST", { picks: list.map((t) => ({ n: t.n, key: t.keys[0] })) });
+    const r = await api(`/api/saved/${l.kind}/${l.key}/add`, "POST", { picks: list.map((t) => ({ n: t.n, key: t.keys[0] })) }, `Adding ${plural(list.length, "title")} to ${l.title}…`);
     await loadLists(); await openList(l, false, S.tab); toast(report(l, r));
   });
 }
@@ -624,14 +628,14 @@ async function moveRow(from, to) {
   const [item] = l.items.splice(from, 1);
   l.items.splice(to, 0, item);
   listRows.set(l.items);
-  await attempt(() => api(path(l) + "/move", "POST", { entry: item.entry, after: to ? l.items[to - 1].entry : null }));
+  await attempt(() => api(path(l) + "/move", "POST", { entry: item.entry, after: to ? l.items[to - 1].entry : null }, "Moving it…"));
   if (S.open === l && same(l, S.view)) await openList(l, true);
 }
 async function removeRows(entries) {
   const l = S.open;
   if (entries.length > 1 && !(await ask(`Remove ${plural(entries.length, "title")}?`, `They leave ${l.title} but stay in your Plex library.`, "Remove", true))) return;
   await attempt(async () => {
-    await api(path(l) + "/items", "DELETE", { entries });
+    await api(path(l) + "/items", "DELETE", { entries }, `Removing ${plural(entries.length, "title")}…`);
     toast(entries.length === 1 ? `Removed ${l.items.find((i) => i.entry === entries[0]).title} from ${l.title}.` : `Removed ${plural(entries.length, "title")} from ${l.title}.`);
   });
   await loadLists().catch(() => {});
@@ -642,7 +646,7 @@ function editList(l) {
   const error = h("p", { className: "error", role: "alert" });
   dialog(h("form", { onsubmit: async (e) => {
     e.preventDefault();
-    try { await api(path(l), "PATCH", { title: title.value, summary: summary.value }); closeDialog(); await loadLists(); await openList(l); } catch (err) { error.textContent = err.message; }
+    try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
   } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Description", summary), error,
   h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   title.focus();
@@ -652,13 +656,13 @@ async function deleteList(l) {
     : "Your movies and shows stay in Plex. You can bring the list back from Recently deleted, but not a custom poster.";
   if (!(await ask(`Delete ${l.title}?`, text, "Delete", true))) return;
   await attempt(async () => {
-    const { undo } = await api(path(l), "DELETE");
+    const { undo } = await api(path(l), "DELETE", undefined, `Deleting ${l.title}…`);
     showLibrary(); await loadLists();
     undo ? toast(`Deleted ${l.title}.`, "Undo", () => restore(undo)) : toast(`Deleted ${l.title}.`);
   });
 }
 async function restore(id) {
-  const r = await api(`/api/trash/${id}/restore`, "POST", {});
+  const r = await api(`/api/trash/${id}/restore`, "POST", {}, "Bringing the list back…");
   await loadLists(); await openList(r);
   toast(r.missing ? `Restored, without ${plural(r.missing, "title")} that Plex no longer has.` : "Restored.");
 }
@@ -684,25 +688,26 @@ function showImport() {
   const text = h("textarea", { rows: 12, "aria-label": "The list", placeholder: "The Godfather (1972)\nHeat (1995)\n…" });
   const key = h("input", { autocomplete: "off", "aria-label": "TMDB key" }), keyBox = h("div", { className: "field", hidden: true });
   const error = h("p", { className: "error", role: "alert" }), go = h("button", { className: "primary" }, "Check against my library");
-  let fileName = "";
+  let fileName = "", running = false;
   const run = async () => {
-    go.disabled = true; error.textContent = "";
+    if (running) return;
+    running = go.disabled = true; error.textContent = "";
     try {
-      const r = await api("/api/import", "POST", { text: text.value, ...(key.value ? { tmdb_key: key.value } : {}) });
+      const r = await api("/api/import", "POST", { text: text.value, ...(key.value ? { tmdb_key: key.value } : {}) }, "Finding the titles in your library…");
       if (r.need_key) {
         keyBox.hidden = false;
         keyBox.replaceChildren(h("p", {}, r.refused ? "TMDB didn't accept that key. " : "TMDB links need a free key, once. ", h("a", { href: "https://www.themoviedb.org/settings/api", target: "_blank", rel: "noopener" }, "Get one from your TMDB account"), " and paste it here."), key);
         key.focus();
       } else {
-        S.imported = { source: r.source, name: r.name || fileName, rows: r.entries.map((e, n) => ({ ...e, n: n + 1, use: e.tick && e.status !== "missing", key: e.keys[0] })), show: "all" };
+        S.imported = { source: r.source, name: r.name || fileName, text: text.value, left: r.left, rows: r.entries.map(importRow), show: "all" };
         if (S.view.name === "import") showMatches();
       }
     } catch (e) { error.textContent = e.message; }
-    go.disabled = false;
+    running = go.disabled = false;
   };
   $("main").replaceChildren(h("div", { className: "scroll" }, h("form", { className: "import", onsubmit: (e) => { e.preventDefault(); run(); } },
     h("h1", {}, "Import a list"),
-    h("p", { className: "soft" }, "Paste titles, one per line, or a link to a public TMDB list. For IMDb, open the list there and use its Export button, then choose the CSV file here. Selecting everything on the IMDb page and pasting it also works."),
+    h("p", { className: "soft" }, "Paste a list, or a link to a public TMDB list. You can select a whole web page and paste it: Shelfgap finds the titles between the scores, plots and names, and shows you what it left out. IMDb lists also have an Export button, and you can choose that CSV file here."),
     text, keyBox, error,
     h("div", { className: "line" }, go, h("label", { className: "file" }, "Choose a CSV or text file", h("input", { type: "file", accept: ".csv,.txt,.tsv,text/*", onchange: async (e) => {
       const file = e.target.files[0]; if (!file) return;
@@ -722,6 +727,7 @@ function savedLists() {
       : h("button", { type: "button", onclick: () => attempt(async () => { await api(`/api/saved/${s.kind}/${s.key}`, "DELETE"); await loadLists(); showImport(); }) }, "Forget it"));
   }));
 }
+const importRow = (e, n) => ({ ...e, n: n + 1, use: e.tick && e.status !== "missing", key: e.keys[0] });
 function showMatches() {
   const im = S.imported, count = (s) => im.rows.filter((r) => r.status === s).length;
   const name = h("input", { value: im.name, placeholder: "Name for the new list", "aria-label": "Name", maxLength: 200, oninput: (e) => { im.name = e.target.value; } });
@@ -749,7 +755,7 @@ function showMatches() {
   const note = h("span", { className: "soft" });
   const sync = () => {
     const n = chosen().length, ticked = im.rows.filter((r) => r.use).length, t = target();
-    name.hidden = !!t.key; go.disabled = false; go.textContent = t.key ? `Add ${plural(n, "title")}` : n ? `Create with ${plural(n, "title")}` : "Create an empty list";
+    name.hidden = !!t.key; go.disabled = saving; go.textContent = t.key ? `Add ${plural(n, "title")}` : n ? `Create with ${plural(n, "title")}` : "Create an empty list";
     note.textContent = t.kind === "collection" && ticked > n ? `${plural(ticked - n, "ticked title isn't", "ticked titles aren't")} in that library.` : "";
   };
   const draw = (r) => h("div", { className: "row" + (r.use ? " on" : ""), "data-more": r.key || null },
@@ -761,15 +767,39 @@ function showMatches() {
     r.status === "check" && h("select", { className: "which", "aria-label": `Match for ${r.title}`, "data-f": "w" + r.n, onchange: (e) => { r.key = +e.target.value; r.use = true; rows.paint(); sync(); } },
       ...r.keys.map((k) => { const i = S.byKey.get(k); return h("option", { value: k, selected: k === r.key }, i ? `${i.title} (${i.year || "?"})${i.type === "show" ? ", TV" : ""}${S.sections.length > 2 ? `, ${S.sections.find((s) => s.id === i.section)?.title}` : ""}` : "Unknown"); })));
   const rows = new Rows((r) => (r.status === "owned" ? draw(r) : wanted({ ...r, maybe: r.key }, draw(r))));
-  const filter = () => rows.set(im.rows.filter((r) => im.show === "all" || r.status === im.show), 0);
+  // The lines that didn't look like titles. Any of them can still be put in, at its own place.
+  const useLine = (x) => attempt(async () => {
+    const { entries } = await api("/api/import", "POST", { text: x.text, plain: true });
+    im.left = im.left.filter((y) => y !== x);
+    im.rows = [...im.rows, ...entries.map((e) => ({ ...importRow(e, 0), line: x.line }))].sort((a, b) => a.line - b.line);
+    im.rows.forEach((r, n) => { r.n = n + 1; });
+    const at = leftRows.at; showMatches(); toast(`Added ${x.text.slice(0, 60)} as a title.`); im.at = at;
+  });
+  const everyLine = () => attempt(async () => {
+    if (!(await ask("Use every line as a title?", "Do this if the titles were mostly missed. It replaces the titles found so far."))) return;
+    const r = await api("/api/import", "POST", { text: im.text, plain: true }, "Finding the titles in your library…");
+    im.rows = r.entries.map(importRow); im.left = []; im.show = "all"; showMatches();
+  });
+  const leftRows = new Rows((x) => h("div", { className: "row" }, h("div", { className: "what" }, h("div", { className: "t", title: x.text }, x.text)), h("button", { onclick: () => useLine(x) }, "This is a title")), { plain: true });
+  const leftBar = h("div", { className: "bar" }, h("span", { className: "soft grow" }, "These lines don't look like titles, so they are left out."), h("button", { onclick: everyLine }, "Use every line instead"));
+  const filter = () => {
+    const left = im.show === "left";
+    leftRows.el.hidden = leftBar.hidden = !left; rows.el.hidden = view.hidden = left;
+    if (left) leftRows.set(im.left, 0); else rows.set(im.rows.filter((r) => im.show === "all" || r.status === im.show), 0);
+  };
+  const view = viewBar(() => rows);
   const tabs = h("div", { className: "tabs" });
-  const drawTabs = () => tabs.replaceChildren(...[["all", "All", im.rows.length], ...Object.entries(TICK).map(([s, t]) => [s, t, count(s)])].map(([s, t, n]) =>
+  const drawTabs = () => tabs.replaceChildren(...[["all", "All", im.rows.length], ...Object.entries(TICK).map(([s, t]) => [s, t, count(s)]), ...(im.left?.length ? [["left", "Left out", im.left.length]] : [])].map(([s, t, n]) =>
     h("button", { "aria-pressed": String(im.show === s), onclick: () => { im.show = s; drawTabs(); filter(); } }, `${t} ${n.toLocaleString()}`)));
+  let saving = false;
   async function save() {
+    if (saving) return;
     const t = target(), keys = chosen(), items = keys.map((k) => S.byKey.get(k)).filter(Boolean);
     if (!t.key && !name.value.trim()) { toast("Give the new list a name first."); return name.focus(); }
-    if (!(await confirmShows(t, items))) return;
+    saving = true;
+    if (!(await confirmShows(t, items))) { saving = false; return; }
     go.disabled = true;
+    const done = busy(t.key ? `Adding ${plural(keys.length, "title")} to ${t.title}…` : `Creating ${name.value.trim()} with ${plural(keys.length, "title")}…`);
     await attempt(async () => {
       let list = t, r;
       if (t.key) r = await api(path(t) + "/items", "POST", { items: keys });
@@ -781,13 +811,14 @@ function showMatches() {
       const left = savedFor(list), more = left && left.total > left.have ? ` The ${plural(left.total - left.have, "missing title is", "missing titles are")} saved with it.` : "";
       toast((t.key ? report(list, r) : `Created ${list.title} with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}.`) + more);
     });
+    done(); saving = false;
     sync();
   }
   const missing = im.rows.filter((r) => r.status === "missing");
   $("main").replaceChildren(h("div", { className: "bar" }, h("h1", { className: "grow" }, `You have ${(count("owned")).toLocaleString()} of ${im.rows.length.toLocaleString()}`),
     missing.length > 0 && h("button", { onclick: () => download("missing.txt", missing.map((r) => [r.title, r.year && `(${r.year})`, r.imdb].filter(Boolean).join(" ")).join("\n") + "\n") }, "Save missing titles"),
     h("button", { onclick: () => { S.imported = null; showImport(); } }, "Start over")),
-  h("div", { className: "bar" }, tabs, viewBar(() => rows)), rows.el, h("div", { className: "bar picked" }, to, name, note, h("span", { className: "grow" }), go));
+  h("div", { className: "bar" }, tabs, view), leftBar, rows.el, leftRows.el, h("div", { className: "bar picked" }, to, name, note, h("span", { className: "grow" }), go));
   drawTabs(); filter(); sync();
 }
 function download(name, text) {
@@ -814,7 +845,7 @@ async function showMissing(quiet) {
   clearTimeout(missingTimer);
   if (!quiet) { S.view = { name: "missing" }; S.target = null; document.body.classList.remove("show-side"); drawSide(); $("main").replaceChildren(h("div", { className: "empty soft" }, "Loading…")); }
   await attempt(async () => {
-    const d = await api("/api/missing");
+    const d = await api("/api/missing", "GET", undefined, false);
     if (S.view.name !== "missing") return;
     if (d.running) {
       $("main").replaceChildren(h("div", { className: "empty" }, h("h1", {}, "Checking for missing episodes"),
@@ -985,7 +1016,7 @@ function showSetup(st) {
     box.replaceChildren(h("p", {}, "Open ", h("a", { href: "https://plex.tv/link", target: "_blank", rel: "noopener" }, "plex.tv/link"), " and enter this code:"), h("div", { className: "code" }, code), h("p", {}, "This page continues by itself."));
     clearInterval(pinTimer);
     pinTimer = setInterval(async () => {
-      try { if ((await api("/api/signin")).done) { clearInterval(pinTimer); start(); } } catch (e) { clearInterval(pinTimer); toast(e.message); showSetup(st); }
+      try { if ((await api("/api/signin", "GET", undefined, false)).done) { clearInterval(pinTimer); start(); } } catch (e) { clearInterval(pinTimer); toast(e.message); showSetup(st); }
     }, 2500);
   }) }, st.signed_in ? "Sign in again" : "Sign in with Plex"), " ", h("button", { onclick: start }, "Try again"));
   $("main").replaceChildren(h("div", { className: "empty" }, h("h1", {}, st.signed_in ? "Can't connect to Plex" : "Connect Shelfgap to your Plex server"),
@@ -1013,7 +1044,7 @@ let polling, lastRead = 0;
 async function poll() {
   clearTimeout(polling);
   let st;
-  try { st = await api("/api/status"); } catch (e) { $("sync").textContent = e.message; polling = setTimeout(poll, 10000); return null; }
+  try { st = await api("/api/status", "GET", undefined, false); } catch (e) { $("sync").textContent = e.message; polling = setTimeout(poll, 10000); return null; }
   S.password = st.password;
   const ago = Math.round((Date.now() / 1000 - st.synced) / 60);
   $("sync").textContent = st.syncing ? `Reading library: ${st.read.toLocaleString()} titles` : st.sync_error ? st.sync_error

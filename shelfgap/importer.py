@@ -1,6 +1,7 @@
 """Read lists of titles from pasted text, CSV files or TMDB, and match them to the library."""
 import csv
 import difflib
+import functools
 import io
 import re
 import unicodedata
@@ -11,11 +12,6 @@ from .plex import PlexError
 
 IMDB_ID = re.compile(r"\btt\d{7,9}\b")
 YEAR = r"(?:18|19|20)\d\d"
-NUMBERED = re.compile(r"^\s*#?(\d{1,4})\s*[.)]\s+(\S.*)$")
-IN_BRACKETS = re.compile(rf"\s*[(\[]({YEAR})(?:\s*[–-]\s*(?:{YEAR})?\s*)?[)\]]")
-AT_END = re.compile(rf"\s*[,|\t–-]\s*({YEAR})\s*$")
-# Copied from IMDb's page, a year can run into the running time: "19942h 22mR".
-YEAR_LINE = re.compile(rf"^\s*({YEAR})(?=$|\D|\d{{1,2}}h|\d{{1,3}}m)")
 SHOW_WORDS = re.compile(r"\bTV (?:Mini[ -]?)?Series\b", re.I)
 MAX = 5000
 
@@ -29,6 +25,7 @@ class NeedKey(Exception):
     """A TMDB link was given, but no TMDB key is saved yet."""
 
 
+@functools.lru_cache(maxsize=60000)
 def fold(text):
     text = unicodedata.normalize("NFD", (text or "").replace("&", " and ")).lower()
     text = "".join(c for c in text if not unicodedata.combining(c))
@@ -36,6 +33,7 @@ def fold(text):
     return " ".join(re.findall(r"[^\W_]+", text))
 
 
+@functools.lru_cache(maxsize=60000)
 def loose(text):
     return re.sub(r"^(?:the|a|an) (?=\S)", "", fold(text))
 
@@ -49,24 +47,33 @@ def _kind(text):
     return "movie" if text in ("movie", "film", "tvmovie", "video", "short", "tvspecial", "tvshort") else None
 
 
-def _entry(title="", year=None, imdb=None, tmdb=None, kind=None, original=""):
-    return {"title": title.strip(), "year": year, "imdb": imdb, "tmdb": tmdb, "kind": kind,
+def _entry(title="", year=None, imdb=None, tmdb=None, kind=None, original="", **more):
+    return {**more, "title": title.strip(), "year": year, "imdb": imdb, "tmdb": tmdb, "kind": kind,
             "original": original.strip()}
 
 
-def parse(text):
-    """Turn whatever was pasted into entries, in the order of the list."""
-    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
-    entries = _parse_csv(text)
-    if entries is None:
-        entries = _parse_text(text)
+def read(text, items=(), plain=False):
+    """Turn whatever was pasted into entries, in the order of the list. Returns (entries, lines that were left out).
+
+    items is the library, which helps to tell titles from the text around them. plain takes every line as a title."""
+    from . import listing  # it builds on this module
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ").replace("\u200b", "")
+    left, entries = [], _parse_csv(text)
+    if entries is None and plain:
+        entries = [_entry(line, line=n) for n, line in enumerate(x.strip() for x in text.split("\n")) if line]
+    elif entries is None:
+        entries, left = listing.Text(text, items).read()
     seen, out = set(), []
     for e in entries:
         mark = e["imdb"] or (e["kind"], e["tmdb"] or (fold(e["title"]), e["year"]))
         if (e["title"] or e["imdb"] or e["tmdb"]) and mark not in seen:
             seen.add(mark)
             out.append(e)
-    return out[:MAX]
+    return out[:MAX], left[:MAX]
+
+
+def parse(text):
+    return read(text)[0]
 
 
 def _header(cells):
@@ -99,39 +106,6 @@ def _parse_csv(text):
         out.append(_entry(cell("title"), int(year[0]) if year else None, imdb[0] if imdb else None,
                           cell("tmdb") if cell("tmdb").isdigit() else None, _kind(cell("kind")),
                           cell("original")))
-    return out
-
-
-def _parse_text(text):
-    lines = [line.strip() for line in text.split("\n")]
-    filled = [line for line in lines if line]
-    numbered = [i for i, line in enumerate(lines) if NUMBERED.match(line)]
-    # A copied web page has many lines per title. If titles are numbered, only those lines count.
-    page = len(numbered) >= 2 and len(numbered) >= len(filled) / 25
-    out = []
-    for i, line in enumerate(lines):
-        match = NUMBERED.match(line)
-        if not line or (page and not match):
-            continue
-        body = match[2] if match else re.sub(r"^[-*•·]\s+", "", line)
-        imdb = IMDB_ID.search(body)
-        if imdb:
-            body = re.sub(r"\S*" + imdb[0] + r"\S*", "", body)
-        year = IN_BRACKETS.search(body) or AT_END.search(body)
-        title, kind = body, "show" if SHOW_WORDS.search(body) else None
-        if year and body[:year.start()].strip():
-            title = body[:year.start()]
-        else:
-            year = None
-        if page:
-            for later in [x for x in lines[i + 1:i + 9] if x][:4]:
-                if NUMBERED.match(later):
-                    break
-                year = year or YEAR_LINE.match(later)
-                if SHOW_WORDS.search(later):
-                    kind = "show"
-        out.append(_entry(title.strip(" ,|\t-–"), int(year[1]) if year else None,
-                          imdb[0] if imdb else None, None, kind))
     return out
 
 
@@ -180,6 +154,12 @@ def tmdb_list(list_id, key):
             return name, out[:MAX]
 
 
+def _alike(a, b):
+    """How much two titles look alike, from 0 to 1. 0 also stands for not nearly enough."""
+    m = difflib.SequenceMatcher(None, a, b)
+    return m.ratio() if m.real_quick_ratio() >= 0.86 and m.quick_ratio() >= 0.86 else 0
+
+
 def match(entries, items, fuzzy=True):
     """Mark every entry as owned, check (a likely match that needs a look) or missing."""
     by_imdb, by_tmdb, by_title, by_year = {}, {}, {}, {}
@@ -217,7 +197,7 @@ def match(entries, items, fuzzy=True):
             if near:
                 return "check", near, True
             name = loose(e["title"])
-            close = [(difflib.SequenceMatcher(None, name, loose(i["title"])).ratio(), i)
+            close = [(_alike(name, loose(i["title"])), i)
                      for y in (-1, 0, 1) for i in by_year.get(e["year"] + y, [])
                      if e["kind"] in (None, i["type"])] if fuzzy and len(name) > 4 else []
             close = sorted((c for c in close if c[0] >= 0.86), key=lambda c: -c[0])[:4]
@@ -231,6 +211,6 @@ def match(entries, items, fuzzy=True):
         status, found, tick = find(e)
         out.append({"title": e["title"] or (found[0]["title"] if found else e["imdb"] or f"TMDB {e['tmdb']}"),
                     "year": e["year"], "imdb": e["imdb"], "tmdb": e["tmdb"], "kind": e["kind"],
-                    "original": e["original"], "status": status, "tick": tick,
+                    "original": e["original"], "line": e.get("line"), "status": status, "tick": tick,
                     "keys": [i["key"] for i in found]})
     return out

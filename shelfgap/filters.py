@@ -5,7 +5,8 @@ exists for episodes (such as resolution) finds shows with at least one episode t
 """
 import re
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from urllib.parse import unquote
 
 from .plex import PlexError
@@ -19,16 +20,50 @@ NAMES = {"dovi": "Dolby Vision", "location": "Folder", "label": "Label", "unmatc
 
 
 class Filters:
-    """Keeps answers until the library is read again: make a new one then."""
+    """Keeps answers about people until the library is read again (make a new one then), and others for ten minutes."""
+    KEEP = 600
 
     def __init__(self, plex):
         self.plex, self.lock = plex, threading.Lock()
         self.cache = {}
 
     def _once(self, key, work):
-        if key not in self.cache:
-            self.cache[key] = work()
-        return self.cache[key]
+        """Do the work once, also when several requests want it at the same moment."""
+        lasting = isinstance(key, str) or key[1] in PEOPLE
+        with self.lock:
+            at, answer = self.cache.get(key, (0, None))
+            mine = answer is None or not lasting and time.time() - at > self.KEEP
+            if mine:
+                answer = Future()
+                self.cache[key] = time.time(), answer
+        if mine:
+            try:
+                answer.set_result(work())
+            except BaseException as e:
+                with self.lock:
+                    if self.cache.get(key, (0, None))[1] is answer:
+                        del self.cache[key]
+                answer.set_exception(e)
+        return answer.result()
+
+    def _each(self, work, over):
+        """Ask Plex several things side by side."""
+        over = list(over)
+        if len(over) < 2:
+            return [work(x) for x in over]
+        with ThreadPoolExecutor(min(4, len(over))) as pool:
+            return list(pool.map(work, over))
+
+    def forget(self, field):
+        with self.lock:
+            for key in [k for k in self.cache if k[1] == field]:
+                del self.cache[key]
+
+    def warm(self):
+        """Fetch the long lists of people ahead of time, one by one, so the first click on a name is quick."""
+        for field in PEOPLE:
+            if field in self._offered():
+                self.values(field)
 
     def _sections(self):
         return self._once("sections", lambda: [
@@ -38,20 +73,22 @@ class Filters:
         """{field: {"title", "kind", "where": {(section, type number): its name in a query}}}"""
         def read():
             out = {}
-            for section, kind in self._sections():
-                for number, prefix in ((1, ""),) if kind == "movie" else ((2, ""), (4, "episode.")):
-                    for f in self.plex.call(f"/library/sections/{section}/filters", type=number):
-                        name = f.get("filter")
-                        if not name or name in ELSEWHERE:
-                            continue
-                        field = out.setdefault(name, {"title": NAMES.get(name, f.get("title")), "kind": f.get("filterType"), "where": {}})
-                        # A show's own year or collection wins over its episodes'.
-                        if number != 4 or (section, 2) not in field["where"]:
-                            field["where"][section, number] = prefix + name
-                    if number == 4:
-                        for name in PEOPLE:  # guests and episode directors, which Plex keeps on the episode
-                            if name in out:
-                                out[name]["where"][section, 4] = prefix + name
+            asks = [(section, number) for section, kind in self._sections() for number in ((1,) if kind == "movie" else (2, 4))]
+            answers = self._each(lambda a: self.plex.call(f"/library/sections/{a[0]}/filters", type=a[1]), asks)
+            for (section, number), offered in zip(asks, answers):
+                prefix = "episode." if number == 4 else ""
+                for f in offered:
+                    name = f.get("filter")
+                    if not name or name in ELSEWHERE:
+                        continue
+                    field = out.setdefault(name, {"title": NAMES.get(name, f.get("title")), "kind": f.get("filterType"), "where": {}})
+                    # A show's own year or collection wins over its episodes'.
+                    if number != 4 or (section, 2) not in field["where"]:
+                        field["where"][section, number] = prefix + name
+                if number == 4:
+                    for name in PEOPLE:  # guests and episode directors, which Plex keeps on the episode
+                        if name in out:
+                            out[name]["where"][section, 4] = prefix + name
             return out
         return self._once("offered", read)
 
@@ -72,8 +109,8 @@ class Filters:
 
         def read():
             found = {}
-            for section, number in field["where"]:
-                for d in self.plex.call(f"/library/sections/{section}/{name}", type=number):
+            for answer in self._each(lambda a: self.plex.call(f"/library/sections/{a[0]}/{name}", type=a[1]), field["where"]):
+                for d in answer:
                     if d.get("key"):
                         found.setdefault(d.get("title") or "", set()).add(unquote(d.get("key").split("/")[-1] if d.get("key").startswith("/") else d.get("key")))
             return [{"title": t, "ids": sorted(ids)} for t, ids in found.items() if t]
@@ -116,10 +153,7 @@ class Filters:
         field = self._field(name)
 
         def read():
-            out = set()
-            for (section, number), query in field["where"].items():
-                out |= self._keys(f"/library/sections/{section}/all", type=min(number, 2), **{query: value})
-            return out
+            return set().union(*self._each(lambda a: self._keys(f"/library/sections/{a[0][0]}/all", type=min(a[0][1], 2), **{a[1]: value}), field["where"].items()))
         return self._once(("keys", name, value), read)
 
     def find(self, conditions):
@@ -145,12 +179,9 @@ class Filters:
         for field in PEOPLE:
             if field in self._offered():
                 tags |= {(field, i) for v in self.values(field) if same(v["title"]) for i in v["ids"]}
-        roles = {}
-        for field, tag in tags:
-            try:
-                roles.setdefault(field, set()).update(self.matching(field, tag))
-            except ValueError:
-                continue
+        roles, tags = {}, [t for t in tags if t[0] in self._offered()]
+        for (field, _), keys in zip(tags, self._each(lambda t: self.matching(*t), tags)):
+            roles.setdefault(field, set()).update(keys)
         if not any(roles.values()):
             raise PlexError(f"Plex doesn't list anything with {name}.")
         return {f: sorted(roles[f]) for f in PEOPLE if roles.get(f)}

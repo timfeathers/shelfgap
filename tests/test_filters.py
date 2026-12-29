@@ -99,3 +99,19 @@ def test_paging(cast, monkeypatch):
     f = Filters(cast["plex"])
     everyone = f.matching("contentRating", "None")
     assert set(cast["movies"]) <= everyone
+
+
+def test_a_change_to_a_list_keeps_what_is_known_about_people(cast):
+    asked, plex = [], Plex(URL, "", "test")
+    call = plex.call
+    plex.call = lambda path, *a, **k: (asked.append(path), call(path, *a, **k))[1]
+    f = Filters(plex)
+    f.warm()
+    first = f.person("Zed Both")
+    f.values("collection")
+    asked.clear()
+    f.forget("collection")
+    assert f.person("Zed Both") == first and all("search" in a for a in asked)
+    asked.clear()
+    f.values("collection")
+    assert asked

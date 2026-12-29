@@ -88,6 +88,10 @@ link to a public TMDB list. Shelfgap shows what you own, what needs a look and w
 anything. It doesn't open IMDb links itself, because IMDb doesn't allow automated reading. TMDB links need a free
 TMDB key, which Shelfgap asks for once and keeps in its data volume.
 
+You can paste a whole web page. Shelfgap looks for what repeats, such as a rank above each title or a year below it, and
+uses your library to tell titles from scores, plots and names. **Left out** shows the other lines, and any of them can be
+put back as a title. This happens on your own server.
+
 Shelfgap remembers the whole list you imported. Open the playlist or collection and choose **Still missing** to see what
 you don't have yet. When a missing title turns up in Plex, Shelfgap offers to add it at its place in the original order.
 A list you imported before this feature existed can be imported again: choose "Add to" and the list's name, and only

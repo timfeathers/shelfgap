@@ -175,11 +175,11 @@ function drawMix(start) {
   const recipe = Q.recipes.find((r) => r.id === Q.recipe), linked = recipe?.list && S.lists.find((l) => l.kind === "playlist" && l.key === recipe.list), keys = () => Q.picked.map((x) => x.key), off = !n || Q.busy;
   const done = async (key, text) => { await loadLists(); await openList({ kind: "playlist", key }); toast(text); };
   act.replaceChildren(name, h("button", { onclick: saveRecipe }, recipe && recipe.name === name.value.trim() ? "Update recipe" : "Save as recipe"), h("span", { className: "grow" }),
-    linked ? h("button", { disabled: off, title: "Replaces everything in that playlist. The old one goes to Recently deleted.", onclick: () => attempt(async () => { await api(`/api/lists/playlist/${linked.key}/refill`, "POST", { items: keys() }); await done(linked.key, `Refilled ${linked.title}. The old version is in Recently deleted.`); }) }, `Refill ${linked.title}`) : "",
+    linked ? h("button", { disabled: off, title: "Replaces everything in that playlist. The old one goes to Recently deleted.", onclick: () => attempt(async () => { await api(`/api/lists/playlist/${linked.key}/refill`, "POST", { items: keys() }, `Refilling ${linked.title}…`); await done(linked.key, `Refilled ${linked.title}. The old version is in Recently deleted.`); }) }, `Refill ${linked.title}`) : "",
     h("button", { className: "primary", disabled: off, onclick: () => attempt(async () => {
       const title = name.value.trim();
       if (!title) return toast("Give the playlist a name first.");
-      const r = await api("/api/lists", "POST", { kind: "playlist", title, items: keys(), keep_order: true });
+      const r = await api("/api/lists", "POST", { kind: "playlist", title, items: keys(), keep_order: true }, `Creating ${title}…`);
       if (recipe) await recipeCall("/api/recipes", "POST", { ...recipe, list: r.key });
       await done(r.key, `Created ${title}.`);
     }) }, "Make playlist"));

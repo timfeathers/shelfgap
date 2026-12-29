@@ -8,7 +8,7 @@ let findRun;
 async function findMore() {
   const f = S.f, run = findRun = {};
   if (!f.more.length) { f.found = null; return; }
-  const r = await api("/api/filter", "POST", { conditions: f.more.map((c) => ({ field: c.field, ids: c.values.flatMap((v) => v.ids), not: c.not })) });
+  const r = await api("/api/filter", "POST", { conditions: f.more.map((c) => ({ field: c.field, ids: c.values.flatMap((v) => v.ids), not: c.not })) }, "Looking for titles that fit…");
   if (findRun === run) f.found = { keys: r.keys && new Set(r.keys), without: new Set(r.without) };
 }
 async function useFilters(change) {
@@ -44,7 +44,7 @@ const GROUPS = [["People", ["actor", "director", "writer", "producer"]], ["About
 let filterFields = null;
 async function chooseFilter() {
   await attempt(async () => {
-    filterFields ||= (await api("/api/filters")).fields;
+    filterFields ||= (await api("/api/filters", "GET", undefined, "Asking Plex for its filters…")).fields;
     const left = new Set(filterFields.map((f) => f.field));
     const parts = [...GROUPS, ["In Plex", null]].map(([name, wanted]) => {
       const list = (wanted || [...left]).map((x) => filterFields.find((f) => f.field === x)).filter((f) => f && left.delete(f.field));
@@ -75,7 +75,7 @@ function chooseValues(f, old) {
   const draw = async (q) => {
     const now = run = {};
     try {
-      const r = await api(`/api/filters/${encodeURIComponent(f.field)}?q=${encodeURIComponent(q)}`);
+      const r = await api(`/api/filters/${encodeURIComponent(f.field)}?q=${encodeURIComponent(q)}`, "GET", undefined, false);
       if (run !== now) return;
       const rows = q ? r.values : [...chosen.values(), ...r.values.filter((v) => !chosen.has(v.title))];
       box.replaceChildren(...(rows.length ? rows.map((v) => h("label", { className: "choice" }, h("input", { type: "checkbox", checked: chosen.has(v.title), onchange: (e) => { e.target.checked ? chosen.set(v.title, v) : chosen.delete(v.title); count(); } }), v.title))
@@ -92,9 +92,13 @@ function chooseValues(f, old) {
 
 // --- one person --------------------------------------------------------------
 const ROLES = { actor: "Acting", director: "Directing", writer: "Writing", producer: "Producing" };
+let personRun;
 async function showPerson(name, known) {
   await attempt(async () => {
-    const { roles } = await api("/api/person", "POST", { name, known });
+    const run = personRun = {}, view = S.view, before = S.person, window = $("dialog").open;
+    const { roles } = await api("/api/person", "POST", { name, known }, `Finding everything with ${name}…`);
+    // Someone who closed the window or went elsewhere in the meantime doesn't want this page any more.
+    if (personRun !== run || S.view !== view || S.person !== before || (window && !$("dialog").open)) return;
     closeDialog();
     // Remember where this started, even after going from one person to another.
     const from = S.person?.from || { f: S.f, at: S.libAt, view: S.view, tab: S.tab, listAt: (S.view.name === "list" && (S.tab === "missing" ? missRows : listRows)?.at) || 0, open: S.open };
@@ -184,7 +188,7 @@ async function findCovers() {
   if (!batch.length) return;
   coversBusy = true;
   try {
-    const { covers, stopped } = await api("/api/covers", "POST", { titles: batch.map(([, ref]) => ref) });
+    const { covers, stopped } = await api("/api/covers", "POST", { titles: batch.map(([, ref]) => ref) }, false);
     covers.forEach((file, n) => { if (file != null) coversSeen.set(batch[n][0], file); });
     if (stopped) coversWait = Date.now() + 60000;
   } catch { coversWait = Date.now() + 60000; } // covers are a nicety, so no message

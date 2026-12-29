@@ -37,7 +37,7 @@ function gapState() {
     if (d.running) wantedTimer = setTimeout(async () => {
       if (!box.isConnected) return;
       let now;
-      try { now = await api("/api/series/state"); } catch { now = d; } // try again next time
+      try { now = await api("/api/series/state", "GET", undefined, false); } catch { now = d; } // try again next time
       if (box.isConnected) now.running ? draw(now) : $("dialog").open ? draw(d) : showGaps(null, true);
     }, 4000);
   };

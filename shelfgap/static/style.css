@@ -253,6 +253,14 @@ dialog.more { width: min(760px, calc(100vw - 24px)); overflow-y: auto; }
 .part-row:hover .t { text-decoration: underline; }
 .where { overflow-wrap: anywhere; }
 
+.waiting, .waiting * { cursor: progress !important; }
+button[aria-busy=true] { opacity: .6; }
+.spin { width: 16px; height: 16px; flex: none; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }
+#busy { position: fixed; inset: 14px auto auto 50%; transform: translateX(-50%); margin: 0; border: 1px solid var(--accent); border-radius: 99px; padding: 9px 18px; background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 4px 18px var(--shade); max-width: calc(100vw - 24px); pointer-events: none; }
+#busy:popover-open { display: flex; gap: 10px; align-items: center; }
+
 #toast { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); display: none; gap: 14px; align-items: center; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 8px; max-width: calc(100vw - 24px); z-index: 10; }
 #toast.show { display: flex; }
 #toast button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; padding: 0; }

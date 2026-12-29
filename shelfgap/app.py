@@ -41,7 +41,8 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         store.set("client_id", client_id)
     pin = PinSignIn(client_id)
     state = {"plex": None, "running": False, "read": 0, "error": None}
-    connect_lock, sync_lock, write_lock = threading.Lock(), threading.Lock(), threading.Lock()
+    connect_lock, sync_lock, write_lock, filters_lock = (threading.Lock() for _ in range(4))
+    asked = {"stamp": None, "filters": None}
 
     def plex():
         with connect_lock:
@@ -198,6 +199,8 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 app.logger.exception("Looking at the drives failed")
             if time.time() - int(store.get("synced", 0)) > hours * 3600 or not store.get("files_read"):
                 sync()
+            if store.count():
+                warm_filters()  # costs nothing while the answers are still there
             time.sleep(300)
 
     if hours > 0:
@@ -379,19 +382,25 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     # --- filters and people --------------------------------------------------
 
-    asked = {"stamp": None, "filters": None}
+    def warm_filters():
+        try:
+            filters().warm()
+        except PlexError:
+            pass  # it is only a head start
 
     def filters():
-        # Answers are kept for ten minutes at most, or until the library is read again.
-        stamp = (id(plex()), store.get("synced"), int(time.time() // 600))
-        if asked["stamp"] != stamp:
-            asked.update(filters=Filters(plex()), stamp=stamp)
-        return asked["filters"]
+        # Answers are kept until the library is read again, or for ten minutes if they can change in between.
+        stamp = (id(plex()), store.get("synced"))
+        with filters_lock:
+            if asked["stamp"] != stamp:
+                asked.update(filters=Filters(plex()), stamp=stamp)
+            return asked["filters"]
 
     @app.after_request
     def forget(response):
         if request.method != "GET" and request.path.startswith(("/api/lists", "/api/trash")):
-            asked["stamp"] = None  # collections are a filter too
+            if asked["filters"]:
+                asked["filters"].forget("collection")  # collections are a filter too
         return response
 
     @app.get("/api/filters")
@@ -603,7 +612,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
     @app.post("/api/import")
     def import_list():
         data = body()
-        text, name = str(data.get("text") or ""), ""
+        text, name, left, items = str(data.get("text") or ""), "", [], store.for_matching()
         if data.get("tmdb_key"):
             store.set("tmdb_key", str(data["tmdb_key"]).strip())
         where = importer.link(text)
@@ -616,10 +625,10 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             except importer.NeedKey:
                 return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
         else:
-            entries = importer.parse(text)
+            entries, left = importer.read(text, items, bool(data.get("plain")))
         if not entries:
-            raise ValueError("No titles found. Paste one title per line, or choose a CSV file.")
-        return jsonify(name=name, source=where and where[1], entries=importer.match(entries, store.for_matching()))
+            raise ValueError("No titles found in that. Paste the list itself, or choose a CSV file.")
+        return jsonify(name=name, source=where and where[1], entries=importer.match(entries, items), left=left)
 
     # --- what imported lists still need -------------------------------------
 
@@ -760,12 +769,15 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             set_pin(kind, key, bool(body().get("pinned")))
         return jsonify(ok=True)
 
+    just_made = {"what": None, "at": 0, "answer": None}
+
     @app.post("/api/lists")
     def create():
         data = body()
         kind, title, keys = data.get("kind"), title_of(data), ints(data.get("items", []))
         check_kind(kind)
         section, subtype = None, None
+        same = (kind, title, keys, data.get("section"))
         if kind == "collection":
             section = data.get("section")
             with store.db() as db:
@@ -774,13 +786,18 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 raise ValueError("Choose which library the collection belongs to.")
             subtype = row["type"]
         with write_lock:
+            # A second press while the first was still being worked on gets the first one's answer.
+            if just_made["what"] == same and time.time() - just_made["at"] < 5:
+                return jsonify(just_made["answer"]), 201
             keys, skipped = usable(kind, keys, section, subtype)
             key = plex().create(kind, title, keys, section, subtype)
             if kind == "collection" and data.get("keep_order") and keys:
                 plex().keep_order(key, keys)
             if data.get("summary"):
                 plex().edit(kind, key, summary=str(data["summary"]))
-            return jsonify(key=key, added=len(plex().rows(kind, key)), skipped=skipped), 201
+            answer = {"key": key, "added": len(plex().rows(kind, key)), "skipped": skipped}
+            just_made.update(what=same, at=time.time(), answer=answer)
+            return jsonify(answer), 201
 
     @app.get("/api/lists/<kind>/<int:key>")
     def show(kind, key):
@@ -805,6 +822,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
     def delete(kind, key):
         check_kind(kind)
         with write_lock:
+            just_made["what"] = None
             meta = plex().meta(kind, key)
             undo = None
             if not meta["smart"]:
