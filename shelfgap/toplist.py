@@ -35,6 +35,8 @@ class Series:
     def __init__(self, owned, guide=()):
         self.at, self.titles, self.parts, self.label = {}, {}, {}, {}
         for e in owned:
+            if e["number"] is None:  # Plex has some extras without a number
+                continue
             self.at.setdefault((e["season"], e["number"]), e)
             self._learn(e["title"], (e["season"], e["number"]))
         for season, number, title, *_ in guide:
@@ -65,7 +67,9 @@ class Series:
             return [[s] for s in self.titles[full]]
         if full in self.parts:
             return [sorted(self.parts[full])]
-        bits = [self.find(b) for b in re.split(r"\s*/\s*|\s+(?:&|and|\+)\s+", title)] if re.search(r"/|&|\+|\band\b", title) else []
+        # Each piece is shorter than the title, so this ends. "Paramount+" and "Q&A" are one piece.
+        pieces = [b for b in re.split(r"\s*/\s*|\s+(?:&|and|\+)\s+", title) if b.strip()]
+        bits = [self.find(b) for b in pieces] if 1 < len(pieces) <= 4 else []
         if len(bits) > 1 and all(len(b) == 1 for b in bits):
             return [[s for b in bits for s in b[0]]]
         return []

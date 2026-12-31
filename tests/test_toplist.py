@@ -86,3 +86,11 @@ def test_import_page(tmp_path, monkeypatch):
     assert r["show"]["key"] == 2 and [x["picks"][0][0]["key"] for x in r["rows"]] == [22, 21]
     assert ask(text="1. Glass\n2. Lamp")["need_show"]
     assert ask(text="1. Glass\n2. Lamp", show=2)["show"]["key"] == 2
+
+
+def test_marks_that_do_not_join_two_titles():
+    for line in ("Paramount+", "Q&A", "Rock&Roll", "band and", "& More", "AC+DC and", "and"):
+        assert got(f"1. Lamp\n{line}\n2. Blue Glass") == [(1, "owned", [[(1, 3)]]), (2, "owned", [[(2, 2)]])]
+        assert SERIES.find(line) == []
+    odd = Series([dict(key=1, season=0, number=None, title="Extra (1)"), dict(key=2, season=0, number=2, title="Extra (2)"), dict(key=3, season=1, number=1, title="Q&A")])
+    assert odd.find("Extra") == [[(0, 2)]] and odd.find("Q & A") == odd.find("Q&A") == [[(1, 1)]]
