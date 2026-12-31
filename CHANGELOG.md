@@ -7,7 +7,7 @@
 
 ## 1.6.0
 
-- **Import a list of episodes of different series**, such as the best science fiction episodes ever: choose **Episodes of different series** under **What is on it?**. The name of the series has to stand next to each episode.
+- **Import a list of episodes of several series:** choose **Episodes** under **What is on it?** and add each series. Shelfgap looks for the episodes in all of them, and asks when a title fits more than one. Left empty, the list itself has to name the series.
 
 ## 1.5.0
 

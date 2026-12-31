@@ -809,7 +809,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     @app.post("/api/import/episodes")
     def import_episodes():
-        """A list of episodes. Without a show, the page or the text has to name it. With mixed, every episode names its own."""
+        """A list of episodes. It looks in the chosen shows. Without any, the list has to name them."""
         data = body()
         text, link, name = str(data.get("text") or ""), "", ""
         where = importer.link(text)
@@ -833,32 +833,44 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         def spot(series, season, number, **more):
             mine = series.at.get((season, number))
             return {"season": season, "number": number, "title": series.label.get((season, number), ""), "key": mine and mine["key"], **more}
-        if data.get("mixed"):
-            rows, left = toplist.mixed(text, shows, load)
-            if not rows:
-                raise ValueError("Shelfgap found no episodes in that. Each one needs the name of its show next to it. Some pages only show their list in a browser: open it, copy the list and paste it here.")
-            by = {s["key"]: s["title"] for s in shows}
-            name = name or listing.heading(left, rows[0]["line"])
-            return jsonify(show=None, text=text, link=link, name=name, left=left,
-                           rows=[{**r, "picks": [[spot(known_series[k], season, number, show=by[k]) for k, season, number in pick] for pick in r["picks"]]} for r in rows])
-        picked = [s for s in shows if s["key"] == data.get("show")]
-        head = [x.strip() for x in text.split("\n") if x.strip()][:15]
-        options = picked or toplist.named(shows, name, link, *head)[:6]
-        if not options:
-            return jsonify(need_show=True, text=text, link=link, name=name)
-        found = []
-        for s in options:  # shows can share a name, and then the episodes tell which one it is
-            series = load(s)
-            rows, left = toplist.read(text, series, (s["title"], s["original"] or ""))
-            found.append((sum(r["status"] == "owned" for r in rows), sum(r["status"] == "check" for r in rows), -len(found), s, series, rows, left))
-        *_, s, series, rows, left = max(found, key=lambda f: f[:3])
-        if not rows and picked:
-            raise ValueError(f"Shelfgap found no episodes of {s['title']} in that. Some pages only show their list in a browser: open it, copy the list and paste it here.")
-        if not rows:
-            return jsonify(need_show=True, text=text, link=link, name=name)
+        by = {s["key"]: s for s in shows}
 
-        return jsonify(show={"key": s["key"], "title": s["title"], "year": s["year"]}, text=text, link=link, name=name, left=left,
-                       rows=[{**r, "picks": [[spot(series, *p) for p in pick] for pick in r["picks"]]} for r in rows])
+        def answer(chosen, rows, left, title=name):
+            """Every pick holds (show, season, number)."""
+            return jsonify(shows=[{"key": s["key"], "title": s["title"], "year": s["year"]} for s in chosen], text=text, link=link, name=title, left=left,
+                           rows=[{**r, "picks": [[spot(known_series[k], season, number, show=by[k]["title"]) for k, season, number in pick] for pick in r["picks"]]} for r in rows])
+
+        def one(s):
+            rows, left = toplist.read(text, load(s), names[s["key"]])
+            return [{**r, "picks": [[(s["key"], *p) for p in pick] for pick in r["picks"]]} for r in rows], left
+        names = toplist.called(shows, shows)
+        owned = lambda rows: sum(r["status"] == "owned" for r in rows)  # noqa: E731
+        picked = [by[k] for k in dict.fromkeys(data.get("shows") or []) if k in by]
+        if len(picked) > 1:
+            several = toplist.Several({s["key"]: load(s) for s in picked})
+            rest = toplist.Shows([s for s in shows if s not in picked], shows)
+            rows, left = toplist.read(text, several, [t for s in picked for t in names[s["key"]]], toplist.Shows(picked, shows), rest)
+        elif picked:
+            rows, left = one(picked[0])
+        if picked:
+            if not any(r["picks"] for r in rows):
+                what = f"episodes of {picked[0]['title']}" if len(picked) == 1 else "episodes of these series"
+                raise ValueError(f"Shelfgap found no {what} in that. Some pages only show their list in a browser: open it, copy the list and paste it here.")
+            return answer(picked, rows, left, name if len(picked) > 1 else "")
+        # Without a choice, the list has to say it: at its top, or next to each episode.
+        head = [x.strip() for x in text.split("\n") if x.strip()][:15]
+        found = []
+        for s in toplist.named(shows, name, link, *head)[:6]:  # shows can share a name, and then the episodes tell which one it is
+            rows, left = one(s)
+            found.append((owned(rows), sum(r["status"] == "check" for r in rows), -len(found), s, rows, left))
+        best = max(found, key=lambda f: f[:3]) if found else None
+        if not best or best[0] < len(best[4]) / 2 or not best[4]:
+            rows, left = toplist.mixed(text, shows, load)
+            if any(r["picks"] for r in rows) and (not best or not best[4] or owned(rows) > best[0]):
+                return answer([], rows, left, name or listing.heading(left, rows[0]["line"]))
+        if not best or not best[4]:
+            return jsonify(need_show=True, text=text, link=link, name=name)
+        return answer([best[3]], best[4], best[5], "")
 
     # --- what imported lists still need -------------------------------------
 

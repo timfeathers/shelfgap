@@ -1,33 +1,44 @@
 "use strict";
-// Importing a list of episodes, such as the 25 best of a series, or of all series together.
+// Importing a list of episodes, such as the 25 best of a series, or of several together.
 const seriesName = (i) => i.title + (i.year && !i.title.includes(`(${i.year})`) ? ` (${i.year})` : "");
-/** A box to name the series. Left empty, the list itself has to say it. */
-function seriesBox() {
+/** Boxes to choose series in, one for each. Left empty, the list itself has to say it. */
+function seriesBoxes(names, changed, hint = "Leave empty if the list says it") {
   const shows = [...S.byKey.values()].filter((i) => i.type === "show").sort((a, b) => byName.compare(a.title, b.title));
-  const input = h("input", { list: "series-names", value: S.importSeries || "", placeholder: "Leave empty if the list says it", "aria-label": "Which series", oninput: (e) => { S.importSeries = e.target.value; } });
-  const box = h("label", { className: "line series" }, "Which series?", input, h("datalist", { id: "series-names" }, ...shows.map((i) => h("option", { value: seriesName(i) }))));
-  box.key = () => {
-    const q = fold(input.value);
-    if (!q) return null;
-    const same = shows.filter((i) => fold(seriesName(i)) === q), called = shows.filter((i) => fold(i.title) === q), like = shows.filter((i) => fold(seriesName(i)).includes(q));
-    const found = [same, called, like].find((x) => x.length) || [];
-    if (found.length !== 1) throw new Error(found.length ? `You have ${found.length} series that fit "${input.value.trim()}". Choose one from the suggestions.` : `There is no series "${input.value.trim()}" in your library.`);
-    return found[0].key;
+  const boxes = h("div", { className: "boxes" }), inputs = () => [...boxes.querySelectorAll("input")];
+  const tidy = () => { const all = inputs(); all.forEach((x) => { x.nextSibling.hidden = all.length < 2 && !x.value; }); changed(all.map((x) => x.value)); };
+  const add = (value = "") => {
+    const input = h("input", { list: "series-names", value, placeholder: boxes.children.length ? "Another series" : hint, "aria-label": "Series", oninput: tidy, onchange: () => el.onpick?.(),
+      onkeydown: (e) => { if (e.key === "Enter" && el.onpick) { e.preventDefault(); el.onpick(); } } });
+    boxes.append(h("span", { className: "box" }, input, h("button", { type: "button", className: "x", title: "Remove", "aria-label": "Remove this series", onclick: () => {
+      const had = input.value.trim(); if (inputs().length > 1) input.parentNode.remove(); else input.value = "";
+      tidy(); (inputs().at(-1)).focus(); if (had) el.onpick?.();
+    } }, "×")));
+    return input;
   };
-  return box;
+  const el = h("div", { className: "series" }, h("span", {}, "Which series?"), boxes,
+    h("button", { type: "button", onclick: () => { const free = inputs().find((x) => !x.value.trim()) || add(); tidy(); free.focus(); } }, "Add another series"),
+    h("datalist", { id: "series-names" }, ...shows.map((i) => h("option", { value: seriesName(i) }))));
+  (names.length ? names : [""]).forEach((n) => add(n)); tidy();
+  el.keys = () => [...new Set(inputs().filter((x) => fold(x.value)).map((input) => {
+    const q = fold(input.value), same = shows.filter((i) => fold(seriesName(i)) === q), called = shows.filter((i) => fold(i.title) === q), like = shows.filter((i) => fold(seriesName(i)).includes(q));
+    const found = [same, called, like].find((x) => x.length) || [];
+    if (found.length !== 1) { input.focus(); throw new Error(found.length ? `You have ${found.length} series that fit "${input.value.trim()}". Choose one from the suggestions.` : `There is no series "${input.value.trim()}" in your library.`); }
+    return found[0].key;
+  }))];
+  return el;
 }
 /** Returns what the review page works with, or null if it isn't clear which series it is. */
-async function readEpisodes(text, show, link, mixed) {
-  const r = await api("/api/import/episodes", "POST", { text, show, mixed }, "Finding the episodes…");
+async function readEpisodes(text, shows, link) {
+  const r = await api("/api/import/episodes", "POST", { text, shows }, "Finding the episodes…");
   if (r.need_show) return null;
   const rows = r.rows.map((x, n) => ({ ...x, n: n + 1, at: 0, use: x.status === "owned" && x.picks[0].some((e) => e.key) }));
-  const ranks = rows.map((x) => x.rank).filter(Boolean);
-  return { top: true, show: r.show, text: r.text, link: r.link || link || "", name: r.show ? `Best of ${r.show.title}` : (r.name || "Best episodes").slice(0, 200), rows, left: r.left, see: "all", order: ranks.length >= rows.length * 0.8 ? "best" : "list", ranked: ranks.length >= rows.length * 0.8 };
+  const ranks = rows.map((x) => x.rank).filter(Boolean), show = r.shows.length === 1 ? r.shows[0] : null;
+  return { top: true, show, shows: r.shows, text: r.text, link: r.link || link || "", name: show ? `Best of ${show.title}` : (r.name || "Best episodes").slice(0, 200), rows, left: r.left, see: "all", order: ranks.length >= rows.length * 0.8 ? "best" : "list", ranked: ranks.length >= rows.length * 0.8 };
 }
 const spotOf = (e) => (e.season ? `S${e.season}E${e.number}` : `Special ${e.number}`);
 function showTop() {
   const im = S.imported, count = (s) => im.rows.filter((r) => r.status === s).length, pick = (r) => r.picks[r.at] || [], have = (r) => pick(r).filter((e) => e.key);
-  const called = (p, but) => p.map((e, n) => `${e.show && e.show !== p[n - 1]?.show ? `${e.show} ` : ""}${spotOf(e)}${e.title && fold(e.title) !== fold(but || "") ? ` ${e.title}` : ""}`).join(" and ");
+  const called = (p, but) => p.map((e, n) => `${!im.show && e.show && e.show !== p[n - 1]?.show ? `${e.show} ` : ""}${spotOf(e)}${e.title && fold(e.title) !== fold(but || "") ? ` ${e.title}` : ""}`).join(" and ");
   const rows = new Rows((r) => h("div", { className: "row" + (r.use ? " on" : ""), "data-more": have(r)[0]?.key || null },
     h("label", {}, h("input", { type: "checkbox", checked: r.use, disabled: !have(r).length, "aria-label": `Use ${r.title}`, "data-f": "c" + r.n, onchange: (e) => { r.use = e.target.checked; rows.paint(); sync(); } })),
     h("span", { className: "num pos-n" }, r.rank || r.n),
@@ -60,7 +71,7 @@ function showTop() {
     leftRows.el.hidden = !left; rows.el.hidden = view.hidden = left;
     left ? leftRows.set(im.left, 0) : rows.set(im.rows.filter((r) => im.see === "all" || r.status === im.see), 0);
   };
-  const name = h("input", { value: im.name, placeholder: "Name for the new playlist", "aria-label": "Name", maxLength: 200, oninput: (e) => { im.name = e.target.value; } });
+  const name = h("input", { value: im.name, placeholder: "Name for the new playlist", "aria-label": "Name", maxLength: 200, oninput: (e) => { im.name = e.target.value; im.renamed = true; } });
   const to = h("select", { "aria-label": "Where to put them", onchange: (e) => { im.to = e.target.value; sync(); } }, h("option", { value: "" }, "New playlist"), ...S.lists.filter((l) => !l.smart && l.kind === "playlist").map((l) => h("option", { value: l.key }, `Add to ${l.title}`)));
   to.value = im.to || ""; if (to.selectedIndex < 0) to.value = "";
   const order = h("select", { "aria-label": "Order", onchange: (e) => { im.order = e.target.value; } }, ...[im.ranked && ["best", "Best first"], ["list", "In the list's order"], im.show && ["aired", "In season order"]].filter(Boolean).map(([v, t]) => h("option", { value: v }, t)));
@@ -76,7 +87,7 @@ function showTop() {
     await attempt(async () => {
       const what = `${list ? "Adding" : `Creating ${title} with`} ${plural(keys.length, "episode")}…`;
       const r = list ? await api(path(list) + "/items", "POST", { items: keys }, what) : await api("/api/lists", "POST", { kind: "playlist", title, items: keys, keep_order: true }, what);
-      S.imported = null; S.importKind = S.importSeries = "";
+      S.imported = null; S.importKind = ""; S.importSeries = [];
       await loadLists();
       const made = list || S.lists.find((l) => l.kind === "playlist" && l.key === r.key) || { kind: "playlist", key: r.key, title };
       await openList(made);
@@ -84,20 +95,21 @@ function showTop() {
     });
     saving = false; if (S.imported === im) sync();
   };
-  // The list can be about another series than Shelfgap thought.
-  const other = im.show && seriesBox();
-  if (other) { other.querySelector("input").value = seriesName(im.show); other.firstChild.textContent = "Series"; }
-  if (other) other.querySelector("input").onchange = () => attempt(async () => {
-    const show = other.key();
-    if (!show || show === im.show.key) return;
-    const next = await readEpisodes(im.text, show, im.link);
-    if (S.imported === im && S.view.name === "import") { S.imported = next; showTop(); }
+  // The list can be about other series than Shelfgap thought, or about more of them.
+  const other = seriesBoxes(im.shows.map(seriesName), () => {}, "Only look in this series");
+  other.firstChild.textContent = "Looking in"; other.onpick = () => attempt(async () => {
+    const shows = other.keys(), now = im.shows.map((s) => s.key);
+    if (!shows.length || (shows.length === now.length && shows.every((k) => now.includes(k)))) return;
+    const next = await readEpisodes(im.text, shows, im.link);
+    if (S.imported !== im || S.view.name !== "import") return;
+    S.importSeries = next.shows.map(seriesName);
+    S.imported = Object.assign(next, { to: im.to, ...(im.renamed && { name: im.name, renamed: true }) }); showTop();
   });
   const missing = im.rows.filter((r) => r.status === "missing");
   S.topRows = rows;
-  $("main").replaceChildren(h("div", { className: "bar" }, h("h1", { style: "flex: 1 1 240px" }, `You have ${count("owned").toLocaleString()} of ${plural(im.rows.length, "episode")}`), other,
+  $("main").replaceChildren(h("div", { className: "bar" }, h("h1", { style: "flex: 1 1 240px" }, `You have ${count("owned").toLocaleString()} of ${plural(im.rows.length, "episode")}`),
     missing.length > 0 && h("button", { onclick: () => download("missing-episodes.txt", missing.map((r) => `${im.show?.title || pick(r)[0]?.show || ""} ${pick(r).map(spotOf).join(" ")} ${r.title}`.replace(/ +/g, " ").trim()).join("\n") + "\n") }, "Save missing episodes"),
     h("button", { onclick: () => { S.imported = null; showImport(); } }, "Start over")),
-  h("div", { className: "bar" }, tabs, view), rows.el, leftRows.el, h("div", { className: "bar picked" }, to, name, order, h("span", { className: "grow" }), go));
+  h("div", { className: "bar" }, other), h("div", { className: "bar" }, tabs, view), rows.el, leftRows.el, h("div", { className: "bar picked" }, to, name, order, h("span", { className: "grow" }), go));
   filter(); sync();
 }

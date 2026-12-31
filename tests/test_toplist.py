@@ -83,9 +83,9 @@ def test_import_page(tmp_path, monkeypatch):
     monkeypatch.setattr(plex.Plex, "seasons", lambda self, k: [{"season": 1, "episodes": [{"key": 10 * k + n, "number": n, "title": t} for n, t in enumerate(("Old", "Older") if k == 1 else ("Lamp", "Glass"), 1)]}])
     ask = lambda **k: app.test_client().post("/api/import/episodes", json=k, headers={"X-Shelfgap": "1"}).get_json()  # noqa: E731
     r = ask(text="Best Night Harbour episodes\n1. Glass\n2. Lamp")
-    assert r["show"]["key"] == 2 and [x["picks"][0][0]["key"] for x in r["rows"]] == [22, 21]
+    assert [s["key"] for s in r["shows"]] == [2] and [x["picks"][0][0]["key"] for x in r["rows"]] == [22, 21]
     assert ask(text="1. Glass\n2. Lamp")["need_show"]
-    assert ask(text="1. Glass\n2. Lamp", show=2)["show"]["key"] == 2
+    assert ask(text="1. Glass\n2. Lamp", shows=[2])["shows"][0]["key"] == 2
 
 
 def test_marks_that_do_not_join_two_titles():
@@ -137,3 +137,57 @@ def test_different_shows_in_doubt():
     assert mix("1. Set Adrift in Space (Other Show, S04E01)\n2. Adrift: Sails and Oars")[0] == (1, "missing", [])  # a word in a title isn't a show
     assert mix("1. Adrift: Something New (S04E02)\n2. Adrift: Pilot")[0] == (1, "check", [[(3, 4, 2)]])
     assert mix("1. Paramount+\n2. Q&A") == [(1, "missing", []), (2, "missing", [])]
+
+
+def among(text, *keys):
+    shows = [s for s in (HARBOUR, OLD, LOSTED, WIRE) if s["key"] in (keys or (1, 3, 4))]
+    rest = [s for s in (HARBOUR, OLD, LOSTED, WIRE) if s not in shows]
+    rows = toplist.read(text, toplist.Several({s["key"]: ALL[s["key"]] for s in shows}), [s["title"] for s in shows], toplist.Shows(shows), toplist.Shows(rest))[0]
+    return [(r["rank"], r["status"], r["picks"]) for r in rows]
+
+
+def test_several_chosen_shows():
+    for text in ("3. Blue Glass\n2. The Steady\n1. Middle Ground", '3. "Blue Glass" (2005)\nA text about it.\n2. "The Steady" (2004)\n1. "Middle Ground" (2002)',
+                 "3. Night Harbour, Season 2, Episode 2\n2. Adrift, S4E1\n1. The Cable 3x01", "3\nBlue Glass\nSeason 2, Episode 2\n2\nThe Steady\nSeason 4, Episode 1\n1\nMiddle Ground\nSeason 3, Episode 1"):
+        assert among(text) == MIXED, text
+    plain = [(None, *x[1:]) for x in MIXED]
+    for text in ("Blue Glass\nThe Steady\nMiddle Ground", "Night Harbour\nBlue Glass\nAdrift\nThe Steady\nThe Cable\nMiddle Ground", "“Blue Glass”, S2E2\n“The Steady”, S4E1\n“Middle Ground”, S3E1"):
+        assert among(text) == plain, text
+    assert among(mixed_up := "1. Nothing Known\n2. The Steady", 3, 4) == [(1, "missing", []), (2, "owned", [[(3, 4, 1)]])], mixed_up
+
+
+def test_a_title_that_fits_two_chosen_shows(monkeypatch):
+    twin = Series([dict(key=600 + n, season=4, number=n + 1, title=t) for n, t in enumerate(["Pilot", "Lone Star"])])
+    monkeypatch.setitem(ALL, 4, twin)
+    both = [[(3, 4, 3)], [(4, 4, 1)]]
+    one, two = [[(3, 4, 3)]], [[(4, 4, 1)]]
+    assert among("1. Pilot\n2. The Steady", 3, 4)[0] == (1, "check", both)
+    assert among("1. Adrift: Pilot\n2. The Cable: Pilot", 3, 4) == [(1, "owned", one), (2, "owned", two)]
+    assert among("1. Pilot\nAdrift\n2. Pilot (The Cable)", 3, 4) == [(1, "owned", one), (2, "owned", two)]
+    assert among("1. Pilot (S4E1)\n2. The Steady", 3, 4)[0] == (1, "owned", two)
+    assert among("Adrift\nPilot\nThe Steady\nThe Cable\nPilot\nLone Star", 3, 4) == [(None, "owned", p) for p in (one, [[(3, 4, 1)]], two, [[(4, 4, 2)]])]
+    assert among("Pilot\nAdrift\nPilot\nThe Cable", 3, 4) == [(None, "owned", one), (None, "owned", two)]
+
+
+def test_shows_that_were_not_chosen():
+    assert among("1. Adrift: Blue Glass\n2. The Steady", 1, 3)[0] == (1, "check", [[(1, 2, 2)]])  # Adrift has no episode like that
+    assert among("1. The Cable: Blue Glass\n2. The Steady", 1, 3)[0] == (1, "check", [[(1, 2, 2)]])  # in the library, but not chosen
+    assert among("1. Other Show: Some Title (S02E02)\n2. The Steady", 1, 3)[0] == (1, "missing", [])
+    assert among("1. S4E1\n2. The Steady", 1, 3)[0] == (1, "check", [[(3, 4, 1)]])
+
+
+def test_short_names_of_shows_in_a_family():
+    shows = [dict(key=n, title=t, original="", year=2000) for n, t in enumerate(["Far Trek", "Far Trek: Deep Moon Nine", "Far Trek: The Last Generation", "Far Trek: Rover", "Lamp: Rover"], 1)]
+    each = {k: Series([dict(key=100 * k + n, season=s, number=n, title=t) for s, n, t in e]) for k, e in {
+        1: [(1, 4, "The Foe Inside"), (1, 5, "Bare Time"), (1, 1, "The Trap")], 2: [(4, 1, "The Guest"), (4, 2, "The Guest House")], 3: [(3, 26, "Both Worlds, Part I"), (4, 1, "Both Worlds, Part II"), (1, 1, "Lamp")], 4: [(6, 12, "Blink"), (1, 1, "Caretaker")], 5: []}.items()}
+    names = toplist.called(shows, shows)
+    assert names[1] == ["Far Trek", "Far Trek: The Original Series", "The Original Series", "TOS"] and "DM9" in names[2] and names[5] == ["Lamp: Rover"]
+    want = [[[(1, 1, 4)]], [[(4, 6, 12)]], [[(3, 3, 26), (3, 4, 1)]], [], [[(2, 4, 1)]]]
+    for text in ('5. The Foe Inside\n"The Original Series" — Season 1, Episode 5\nSome text.\n4. Blink\n"Rover" — Season 6, Episode 12\n3. Both Worlds\n"The Last Generation" — Season 3, Episode 26 & Season 4, Episode 1\n2. Stormy Air\n"Finding" — Season 4, Episode 6\n1. The Guest\n"Deep Moon Nine" — Season 4, Episode 2',
+                 '5. "The Foe Inside," 1966 ("Far Trek: The Original Series")\n4. "Blink," 1998 ("Far Trek: Rover")\n3. "Both Worlds," 1990 ("Far Trek: The Last Generation")\n2. "Stormy Air," 2020 ("Far Trek: Finding")\n1. "The Guest," 1996 ("Far Trek: Deep Moon Nine")',
+                 '5. The Foe Inside (TOS)\n4. Blink (Rover)\n3. Both Worlds (TLG)\n2. Stormy Air (FIN)\n1. The Guest (DM9)'):
+        chosen = shows[:4]
+        rows = toplist.read(text, toplist.Several({s["key"]: each[s["key"]] for s in chosen}), [n for s in chosen for n in names[s["key"]]], toplist.Shows(chosen, shows), toplist.Shows(shows[4:], shows))[0]
+        assert [r["picks"] for r in rows] == want and [r["status"] for r in rows] == ["owned"] * 3 + ["missing", "owned"], text
+        rows = toplist.mixed(text, shows, lambda s: each[s["key"]])[0]
+        assert [r["picks"] for r in rows] == want, text
