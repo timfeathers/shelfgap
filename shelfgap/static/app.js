@@ -699,20 +699,20 @@ function showImport() {
   const text = h("textarea", { rows: 12, "aria-label": "The list", placeholder: forPage ? "Open the page, select the list, copy it and paste it here." : "https://…\n\nor\n\nThe Godfather (1972)\nHeat (1995)\n…" });
   const key = h("input", { autocomplete: "off", "aria-label": "TMDB key" }), keyBox = h("div", { className: "field", hidden: true });
   const error = h("p", { className: "error", role: "alert" }), go = h("button", { className: "primary" }, "Check against my library");
-  const about = h("select", { "aria-label": "What is on the list", onchange: (e) => { S.importKind = e.target.value; which.hidden = S.importKind !== "episodes"; } }, ...[["", "Movies and TV shows"], ["show", "TV shows"], ["movie", "Movies"], ...(S.batch ? [] : [["episodes", "Episodes of one series"]])].map(([v, t]) => h("option", { value: v }, t)));
+  const about = h("select", { "aria-label": "What is on the list", onchange: (e) => { S.importKind = e.target.value; which.hidden = S.importKind !== "episodes"; } }, ...[["", "Movies and TV shows"], ["show", "TV shows"], ["movie", "Movies"], ...(S.batch ? [] : [["episodes", "Episodes of one series"], ["mixed", "Episodes of different series"]])].map(([v, t]) => h("option", { value: v }, t)));
   const which = seriesBox();
   about.value = (forPage && S.batch ? S.batch.kind : S.importKind) || ""; which.hidden = about.value !== "episodes";
   let fileName = "", running = false;
   const run = async () => {
     if (running) return;
     const urls = addresses(text.value);
-    if (urls.length > 1 && about.value === "episodes") return void (error.textContent = "Read one page of episodes at a time.");
+    if (urls.length > 1 && ["episodes", "mixed"].includes(about.value)) return void (error.textContent = "Read one page of episodes at a time.");
     if (urls.length > 1 && !forPage) return urls.length > 200 ? void (error.textContent = "That's a lot of addresses. Up to 200 work at once.") : readPages(urls, about.value);
     running = go.disabled = true; error.textContent = "";
     try {
-      if (about.value === "episodes") {
-        const im = await readEpisodes(text.value, which.key(), forPage?.url);
-        if (im) { S.pasteFor = null; S.imported = im; if (S.view.name === "import" && !S.view.tab) showTop(); } else error.textContent = "The list doesn't say which series it is about, or it isn't in your library. Choose the series above.";
+      if (["episodes", "mixed"].includes(about.value)) {
+        const mixed = about.value === "mixed", im = await readEpisodes(text.value, mixed ? null : which.key(), forPage?.url, mixed);
+        if (im) { S.pasteFor = null; S.imported = im; if (S.view.name === "import" && !S.view.tab) showTop(); } else error.textContent = "The list doesn't say which series it is about, or it isn't in your library. Choose the series above. If every episode names its own series, choose Episodes of different series.";
         running = go.disabled = false;
         return;
       }

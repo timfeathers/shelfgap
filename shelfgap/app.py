@@ -736,7 +736,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     @app.post("/api/import/episodes")
     def import_episodes():
-        """A list of episodes of one series. Without a show, the page or the text has to name it."""
+        """A list of episodes. Without a show, the page or the text has to name it. With mixed, every episode names its own."""
         data = body()
         text, link, name = str(data.get("text") or ""), "", ""
         where = importer.link(text)
@@ -749,15 +749,33 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if not text.strip():
             raise ValueError("Paste the list first, or the address of its page.")
         shows = [i for i in store.for_matching() if i["type"] == "show"]
+        guides, known_series = store.guides(True), {}
+
+        def load(s):
+            if s["key"] not in known_series:
+                owned = [{**e, "season": x["season"]} for x in plex().seasons(s["key"]) for e in x["episodes"]]
+                known_series[s["key"]] = toplist.Series(owned, json.loads((guides.get(s["key"]) or {}).get("episodes") or "[]"))
+            return known_series[s["key"]]
+
+        def spot(series, season, number, **more):
+            mine = series.at.get((season, number))
+            return {"season": season, "number": number, "title": series.label.get((season, number), ""), "key": mine and mine["key"], **more}
+        if data.get("mixed"):
+            rows, left = toplist.mixed(text, shows, load)
+            if not rows:
+                raise ValueError("Shelfgap found no episodes in that. Each one needs the name of its show next to it. Some pages only show their list in a browser: open it, copy the list and paste it here.")
+            by = {s["key"]: s["title"] for s in shows}
+            name = name or listing.heading(left, rows[0]["line"])
+            return jsonify(show=None, text=text, link=link, name=name, left=left,
+                           rows=[{**r, "picks": [[spot(known_series[k], season, number, show=by[k]) for k, season, number in pick] for pick in r["picks"]]} for r in rows])
         picked = [s for s in shows if s["key"] == data.get("show")]
         head = [x.strip() for x in text.split("\n") if x.strip()][:15]
         options = picked or toplist.named(shows, name, link, *head)[:6]
         if not options:
             return jsonify(need_show=True, text=text, link=link, name=name)
-        guides, found = store.guides(True), []
+        found = []
         for s in options:  # shows can share a name, and then the episodes tell which one it is
-            owned = [{**e, "season": x["season"]} for x in plex().seasons(s["key"]) for e in x["episodes"]]
-            series = toplist.Series(owned, json.loads((guides.get(s["key"]) or {}).get("episodes") or "[]"))
+            series = load(s)
             rows, left = toplist.read(text, series, (s["title"], s["original"] or ""))
             found.append((sum(r["status"] == "owned" for r in rows), sum(r["status"] == "check" for r in rows), -len(found), s, series, rows, left))
         *_, s, series, rows, left = max(found, key=lambda f: f[:3])
@@ -766,11 +784,8 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if not rows:
             return jsonify(need_show=True, text=text, link=link, name=name)
 
-        def spot(p):
-            mine = series.at.get(p)
-            return {"season": p[0], "number": p[1], "title": series.label.get(p, ""), "key": mine and mine["key"]}
         return jsonify(show={"key": s["key"], "title": s["title"], "year": s["year"]}, text=text, link=link, name=name, left=left,
-                       rows=[{**r, "picks": [[spot(p) for p in pick] for pick in r["picks"]]} for r in rows])
+                       rows=[{**r, "picks": [[spot(series, *p) for p in pick] for pick in r["picks"]]} for r in rows])
 
     # --- what imported lists still need -------------------------------------
 

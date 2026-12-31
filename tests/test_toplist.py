@@ -94,3 +94,46 @@ def test_marks_that_do_not_join_two_titles():
         assert SERIES.find(line) == []
     odd = Series([dict(key=1, season=0, number=None, title="Extra (1)"), dict(key=2, season=0, number=2, title="Extra (2)"), dict(key=3, season=1, number=1, title="Q&A")])
     assert odd.find("Extra") == [[(0, 2)]] and odd.find("Q & A") == odd.find("Q&A") == [[(1, 1)]]
+
+
+HARBOUR = dict(key=1, title="Night Harbour (2005)", original="", year=2005)
+OLD = dict(key=2, title="Night Harbour", original="", year=1970)
+LOSTED = dict(key=3, title="Adrift", original="", year=2004)
+WIRE = dict(key=4, title="The Cable", original="", year=2002)
+ALL = {1: SERIES, 2: Series([dict(key=900 + n, season=2, number=n, title=t) for n, t in enumerate(["Old One", "Old Two"], 1)]),
+       3: Series([dict(key=700 + n, season=4, number=n, title=t) for n, t in enumerate(["The Steady", "Sails & Oars", "Pilot"], 1)]),
+       4: Series([dict(key=800 + n, season=3, number=n, title=t) for n, t in enumerate(["Middle Ground", "Final Grades"], 1)])}
+
+
+def mix(text):
+    return [(r["rank"], r["status"], r["picks"]) for r in toplist.mixed(text, [HARBOUR, OLD, LOSTED, WIRE], lambda s: ALL[s["key"]])[0]]
+
+
+MIXED = [(3, "owned", [[(1, 2, 2)]]), (2, "owned", [[(3, 4, 1)]]), (1, "owned", [[(4, 3, 1)]])]
+
+
+def test_different_shows():
+    for text in ('3. Night Harbour: Blue Glass (S02E02)\n2. Adrift: The Steady (S04E01)\n1. The Cable: Middle Ground (S03E01)',
+                 '3. "Blue Glass" - Night Harbour\n2. "The Steady" - Adrift\n1. "Middle Ground" - The Cable',
+                 '3. Night Harbour, "Blue Glass"\n2. Adrift, "The Steady"\n1. The Cable, "Middle Ground"',
+                 "3. Night Harbour's “Blue Glass”\n2. Adrift’s “The Steady”\n1. The Cable’s “Middle Ground”",
+                 '3. "Blue Glass" from Night Harbour\n2. "The Steady" from Adrift\n1. "Middle Ground" from The Cable',
+                 '3. Blue Glass (Night Harbour, Season 2, Episode 2)\n2. The Steady (Adrift, Season 4, Episode 1)\n1. Middle Ground (The Cable, Season 3, Episode 1)',
+                 '3. Night Harbour (2005) S02E02\n2. Adrift S04E01\n1. The Cable S03E01',
+                 '3. Night Harbour (2005) - Blue Glass\n2. Adrift (2004) - The Steady\n1. The Cable (2002) - Middle Ground',
+                 '3\nNight Harbour\nBlue Glass\nSeason 2, Episode 2\n2\nAdrift\nThe Steady\nSeason 4, Episode 1\n1\nThe Cable\nMiddle Ground\nSeason 3, Episode 1',
+                 '3. Blue Glass\nNight Harbour, Season 2, Episode 2\nA glass turns blue and nobody in the whole harbour can say why it did that at night.\n2. The Steady\nAdrift, Season 4, Episode 1\n1. Middle Ground\nThe Cable, Season 3, Episode 1'):
+        assert mix(text) == MIXED, text
+    plain = [(None, *x[1:]) for x in MIXED]
+    for text in ("Night Harbour: Blue Glass\nAdrift: The Steady\nThe Cable: Middle Ground", "Blue Glass\nNight Harbour\nThe Steady\nAdrift\nMiddle Ground\nThe Cable",
+                 "Night Harbour\nBlue Glass\nAdrift\nThe Steady\nThe Cable\nMiddle Ground", "Night Harbour\nBlue Glass\nS2E2\nAdrift\nThe Steady\nS4E1\nThe Cable\nMiddle Ground\nS3E1"):
+        assert mix(text) == plain, text
+
+
+def test_different_shows_in_doubt():
+    assert mix("1. Night Harbour S02E02\n2. Adrift S04E01")[0] == (1, "check", [[(1, 2, 2)], [(2, 2, 2)]])  # two shows with that name
+    assert mix("1. Night Harbour (1970) S02E02\n2. Adrift S04E01")[0] == (1, "owned", [[(2, 2, 2)]])
+    assert mix("1. Other Show: Some Title (S01E02)\n2. Adrift: The Steady") == [(1, "missing", []), (2, "owned", [[(3, 4, 1)]])]
+    assert mix("1. Set Adrift in Space (Other Show, S04E01)\n2. Adrift: Sails and Oars")[0] == (1, "missing", [])  # a word in a title isn't a show
+    assert mix("1. Adrift: Something New (S04E02)\n2. Adrift: Pilot")[0] == (1, "check", [[(3, 4, 2)]])
+    assert mix("1. Paramount+\n2. Q&A") == [(1, "missing", []), (2, "missing", [])]

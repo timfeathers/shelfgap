@@ -1,5 +1,9 @@
 # Changes
 
+## 1.6.0
+
+- **Import a list of episodes of different series**, such as the best science fiction episodes ever: choose **Episodes of different series** under **What is on it?**. The name of the series has to stand next to each episode.
+
 ## 1.5.0
 
 - **Import a list of episodes**, such as the 25 best of a series: choose **Episodes of one series** under **What is on it?**. Shelfgap finds them by season and episode number or by title, and makes a playlist: best first, in the list's order, or in season order.

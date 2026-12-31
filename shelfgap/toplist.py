@@ -82,7 +82,7 @@ class Series:
 
 def alike(a, b):
     a, b = name(a)[0], name(b)[0]
-    return a == b or a in b or b in a or difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
+    return a == b or min(len(a), len(b)) > 3 and (a in b or b in a) or difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
 
 
 def _code(text):
@@ -125,16 +125,21 @@ def _ranks(lines):
     return best
 
 
-def read(text, series, titles=()):
-    """Returns (rows, lines left out). titles are the names of the series itself.
-
-    A row is {title, rank, line, status, picks: [[(season, number), ...], ...]}, with status owned, check or missing."""
-    show = {k for t in titles for k in (key(t), key(TAIL.sub("", t)))}
+def _lines(text):
     lines = {}
     for i, line in enumerate(text.replace("\r", "").replace("\xa0", " ").replace("\u200b", "").split("\n")):
         line = re.sub(r"^#{1,6}\s+|\*\*|__", "", listing.MARKDOWN.sub(r"\1", line)).strip()
         if line:
             lines[i] = listing.BULLET.sub("", line)
+    return lines
+
+
+def read(text, series, titles=()):
+    """Returns (rows, lines left out). titles are the names of the series itself.
+
+    A row is {title, rank, line, status, picks: [[(season, number), ...], ...]}, with status owned, check or missing."""
+    show = {k for t in titles for k in (key(t), key(TAIL.sub("", t)))}
+    lines = _lines(text)
     ranks, rows, now = _ranks(lines), [], None
 
     def add(i, **more):
@@ -196,7 +201,7 @@ def read(text, series, titles=()):
 def _settle(r, series):
     """Weigh the title and the number of one row."""
     code, found, title = r["code"], r["found"], r["title"] or r["guess"]
-    base = {"rank": r["rank"], "line": r["line"]}
+    base = {"rank": r["rank"], "line": r["line"], "by": "title" if found else "number" if code else ""}
     if found:
         if code and not any(code in f for f in found):
             # The site counts differently, or it's another episode. The title says more than the number.
@@ -235,3 +240,138 @@ def named(shows, *texts):
             if score == best:
                 out.append(s)
     return out
+
+
+# --- lists that mix several shows ----------------------------------------------
+
+TOKEN = re.compile(r"[^\W_]+(?:['’`][^\W_]+)*|&")
+LINK = re.compile(r"(?:^|[\s(,–—-])(?:from|of|in|on)\s*$", re.I)
+QUALITY = {"owned": 3, "check": 2, "missing": 1}
+
+
+class Shows:
+    """Finds the names of shows in a line of text."""
+    def __init__(self, shows):
+        self.by = {}
+        for s in shows:
+            for title in {TAIL.sub("", s["title"] or ""), TAIL.sub("", s["original"] or "")}:
+                words = tuple(fold(t) for t in TOKEN.findall(title))
+                for w in {words, words[1:] if words[:1] == ("the",) else words} - {()}:
+                    self.by.setdefault(w[0], {}).setdefault(w, []).append(s)
+
+    def mentions(self, line):
+        """[(shows with that name, the line without it)], the clearest first."""
+        tokens = [(m.start(), m.end(), m[0]) for m in TOKEN.finditer(line)]
+        words, out, at = [fold(t) for _, _, t in tokens], [], 0
+        while at < len(tokens):
+            best = None
+            for name_, shows in self.by.get(words[at], {}).items():
+                last = at + len(name_) - 1
+                if last < len(tokens) and tuple(words[at:last]) == name_[:-1] and (best is None or len(name_) > len(best[0])):
+                    if words[last] == name_[-1]:
+                        best = name_, shows, tokens[last][1]
+                    elif re.search(r"['’`]s$", tokens[last][2]) and fold(tokens[last][2][:-2]) == name_[-1]:
+                        best = name_, shows, tokens[last][1]
+            # "Philip's" is found under "philip" too
+            if best is None and re.search(r"['’`]s$", tokens[at][2]):
+                one = (fold(tokens[at][2][:-2]),)
+                shows = self.by.get(one[0], {}).get(one)
+                best = shows and (one, shows, tokens[at][1])
+            if not best:
+                at += 1
+                continue
+            name_, shows, end = best
+            before, after = line[:tokens[at][0]], line[end:]
+            alone = (not before.strip() or before.rstrip()[-1] in "\"“”«»‘’'([:–—|,·•∙/\t-" or LINK.search(before)) and \
+                    (not after.strip() or after.strip()[0] in "\"“”«»‘’')]([:–—|,·•∙/\t-" or line[:end].endswith(("'s", "’s")) or CODE.match(after.strip()))
+            if len(name_) > 1 or alone and not tokens[at][2][0].islower():
+                year = re.match(rf"\s*[(\[]({listing.YEAR})[^)\]]{{0,8}}[)\]]", after)
+                fit = [s for s in shows if year and s["year"] and abs(s["year"] - int(year[1])) <= 1]
+                rest = LINK.sub(" ", before).rstrip(" ([,:") + "\t" + (after[year.end():] if fit else after)
+                out.append((bool(alone), len(name_), fit or shows, rest))
+            at += len(name_)
+        return [x[2:] for x in sorted(out, key=lambda x: (not x[0], -x[1]))]
+
+
+def _unit(lines, shows, load):
+    """The best reading of a few lines that are about one episode: (row, show, other shows it could be), or None."""
+    options = []
+    for n, line in enumerate(lines):
+        for group, rest in shows.mentions(line)[:3] if len(line.split()) <= LONGEST + 6 else []:
+            for show in group[:4]:
+                text = "\n".join([*lines[:n], rest, *lines[n + 1:]])
+                rows = read(text, load(show))[0]
+                rows = [r for r in rows if r["picks"]] or rows
+                if rows:
+                    r = max(rows[:2], key=lambda r: QUALITY[r["status"]])
+                    options.append(((QUALITY[r["status"]], bool(r["picks"]), r["by"] == "title", -n), r, show))
+        if options and max(o[0] for o in options)[0] == 3:
+            break
+    if not options:
+        return None
+    top = max(o[0] for o in options)
+    best = [o for o in options if o[0] == top]
+    return best[0][1], best[0][2], [(r, s) for _, r, s in best[1:] if s["key"] != best[0][2]["key"]]
+
+
+def mixed(text, shows, load):
+    """Like read, for a list of episodes of different shows. load gives the Series of a show.
+
+    Each pick holds (show, season, number)."""
+    lines, finder = _lines(text), Shows(shows)
+    ranks, order = _ranks(lines), list(lines)
+    short = lambda i: len(lines[i].split()) <= LONGEST  # noqa: E731
+    kinds = ("fact", "label", "year")
+    if ranks:
+        units = []
+        for n, i in enumerate(order):
+            if i in ranks:
+                block = [ranks[i][1]] if ranks[i][1] else []
+                for k in order[n + 1:n + 1 + NEAR]:
+                    if k in ranks:
+                        break
+                    if short(k):
+                        block.append(lines[k])
+                units.append((i, ranks[i][0], block))
+        found = [(i, rank, block, _unit(block, finder, load)) for i, rank, block in units]
+    else:
+        # The name of the show can stand above the episode, below it, or in the same line. The list does it one way.
+        marks = [n for n, i in enumerate(order) if short(i) and finder.mentions(lines[i])]
+        ways = []
+        for before, after in ((0, 0), (0, 2), (1, 1), (2, 0)):
+            way = []
+            for m, n in enumerate(marks):
+                low = max(n - before, marks[m - 1] + 1 if m else 0)
+                high = min(n + after, marks[m + 1] - 1 if m + 1 < len(marks) else len(order) - 1)
+                block = [lines[order[k]] for k in range(low, high + 1) if short(order[k])]
+                hit = _unit(block, finder, load)
+                if hit and hit[0]["picks"]:
+                    way.append((order[n], None, block, hit))
+            ways.append((sum(QUALITY[h[0]["status"]] for *_, h in way), -before - after, way))
+        found = max(ways, key=lambda w: w[:2])[2] if ways else []
+        have = {i for i, *_ in found}
+        # An episode of a show that isn't in the library.
+        found += [(i, None, [lines[i]], None) for i in order if i not in have and short(i) and _code(lines[i])[0]
+                  and not any(lines[i] in block for _, _, block, _ in found)]
+        found.sort(key=lambda f: f[0])
+    out, seen, used = [], set(), set(ranks)
+    for i, rank, block, hit in found:
+        row = {"title": "", "rank": rank, "line": i, "status": "missing", "picks": []}
+        used.add(i)
+        if hit and hit[0]["picks"]:
+            r, show, others = hit
+            row.update(title=r["title"], status=r["status"], picks=[[(show["key"], *p) for p in pick] for pick in r["picks"]])
+            if others and r["status"] != "missing":
+                row["status"] = "check"
+                row["picks"] += [[(s["key"], *p) for p in pick] for x, s in others for pick in x["picks"]]
+        else:
+            lead = [b for b in block if listing.Text._kind({"text": b, "body": b, "often": False}) not in kinds]
+            row["title"] = listing._tidy((lead or block or [""])[0])
+        if not row["title"] and not row["picks"]:
+            continue
+        mark = tuple(row["picks"][0]) if row["picks"] and row["status"] != "check" else (fold(row["title"]), i)
+        if mark not in seen:
+            seen.add(mark)
+            out.append(row)
+    taken = {b for _, _, block, hit in found if hit for b in block}
+    return out, [{"line": i, "text": t[:300]} for i, t in lines.items() if i not in used and t not in taken]
