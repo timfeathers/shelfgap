@@ -82,24 +82,43 @@ def _entry(title="", year=None, imdb=None, tmdb=None, kind=None, original="", **
             "original": original.strip()}
 
 
+def tidy(text):
+    return text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ").replace("\u200b", "")
+
+
+def read_several(text, items, kind=None):
+    """[{name, title, start, end, entries, left}] if the text holds several lists, each with its lines in the text."""
+    from . import listing, several
+    text = tidy(text)
+    if _parse_csv(text) is not None:
+        return []
+    lib, out = listing.Library([i for i in items if kind in (None, i["type"])]), []
+    for part in several.split(text):
+        entries, left = read(part.pop("text"), lib, kind=kind)
+        if len(entries) > 1:
+            out.append({**part, "entries": entries, "left": left})
+    return out if len(out) > 1 else []
+
+
 def read(text, items=(), plain=False, kind=None):
     """Turn whatever was pasted into entries, in the order of the list. Returns (entries, lines that were left out).
 
     items is the library, which helps to tell titles from the text around them. plain takes every line as a title.
     kind is what the list is about, "movie" or "show", for the titles that don't say it themselves."""
-    from . import listing  # it builds on this module
-    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ").replace("\u200b", "")
-    items = [i for i in items if kind in (None, i["type"])]
+    from . import listing, several  # they build on this module
+    text = tidy(text)
+    if not isinstance(items, listing.Library):
+        items = listing.Library([i for i in items if kind in (None, i["type"])])
     left, entries = [], _parse_csv(text)
     if entries is None and plain:
         entries = [_entry(line, line=n) for n, line in enumerate(x.strip() for x in text.split("\n")) if line]
     elif entries is None:
-        entries, left = listing.Text(text, items).read()
+        entries, left = listing.Text("\n".join(several.join(text.split("\n"))), items).read()
         first, rest = entries[:1], entries[1:]
         # A page's own name for its list, above titles that have a year or a rank, isn't a title.
         if (len(rest) > 2 and not (first[0]["year"] or first[0]["imdb"] or first[0].get("rank")) and listing.HEADING.search(first[0]["title"])
                 and sum(bool(e["year"] or e.get("rank")) for e in rest) > len(rest) * .8
-                and not any(fold(i["title"]) == fold(first[0]["title"]) for i in items)):
+                and not items.knows(first[0]["title"])):
             entries, left = rest, [{"text": first[0]["title"], "line": first[0]["line"]}] + left
     return _once(entries, kind), left[:MAX]
 

@@ -39,6 +39,20 @@ def join(old, new):
     return old + [r for r in new if saved._mark(r) not in marks]
 
 
+def check(charts, items):
+    """What the library has of each list now: {chart id: [{key, keys}]}, in the order of its rows.
+
+    key is the title you have, and keys are likely matches that you still have to look at."""
+    by_key = {i["key"] for i in items}
+    spots = [(c["id"], r) for c in charts for r in c["rows"]]
+    out = {c["id"]: [] for c in charts}
+    for (number, r), m in zip(spots, importer.match([r for _, r in spots], items, fuzzy=False)):
+        options = [k for k in m["keys"] if k not in r["no"]]
+        key = r["key"] if r["key"] in by_key else options[0] if m["status"] == "owned" and options else None
+        out[number].append({"key": key, "keys": [] if key else options})
+    return out
+
+
 def points(place, size, lean="even"):
     k = LEANS[lean]
     if place:

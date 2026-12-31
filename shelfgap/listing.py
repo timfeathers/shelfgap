@@ -73,6 +73,19 @@ def _sequence(numbers):
     return len(numbers) >= 3 and max(steps.count(1), steps.count(-1)) >= 0.8 * len(steps)
 
 
+def _count(numbers):
+    """Which of these numbers count up or down one by one, by place, for when a title between them is a number too."""
+    best = []
+    for way in (1, -1):
+        chains = {}
+        for i, n in enumerate(numbers):
+            chain = chains.get(n - way, []) + [i]
+            if len(chain) >= len(chains.get(n, [])):
+                chains[n] = chain
+        best = max([best, *chains.values()], key=len)
+    return best if len(best) >= max(3, len(numbers) / 2) else []
+
+
 def _tidy(title):
     title = re.sub(r"\*\*|__", "", title).strip(" ,|\t-–—·•*")
     if len(title) > 2 and title[0] + title[-1] in ("“”", '""', "«»", "‘’", "''"):
@@ -121,9 +134,10 @@ def _parts(title):
 
 class Text:
     def __init__(self, text, items):
-        self.lib = Library(items)
+        self.lib = items if isinstance(items, Library) else Library(items)
         self.rows = []  # one per line that isn't empty
         self.ranks, self.alone = {}, {}  # the rank that goes with a line, and the ranks with a line of their own
+        self.twice = {}  # titles that stand above their rank and below it: {the lower line: the upper one}
         gap = True
         lines = text.split("\n")
         for line in [part for line in lines for part in self._inline(line, sum(map(bool, lines)))]:
@@ -197,9 +211,17 @@ class Text:
                 out.append((1.1, {i: m[2] for i, m in found.items()}))
                 self.ranks = self.ranks or {i: int(m[1]) for i, m in found.items()}
         alone = [i for i, r in enumerate(rows[:-1]) if r["kind"] == "rank"]
-        if _sequence([int(ALONE.match(rows[i]["text"])[1]) for i in alone]):
-            after = {}
-            for i in alone:  # a poster's caption or a label can stand between the rank and the title
+        numbers = [int(ALONE.match(rows[i]["text"])[1]) for i in alone]
+        if not _sequence(numbers):
+            alone = [alone[n] for n in _count(numbers)]
+            numbers = list(range(len(alone)))
+        if _sequence(numbers):
+            after, spot = self._usual(alone), None
+            if after:
+                self.twice = {k: u for k, u in after.values() if u is not None}
+                after = {i: k for i, (k, _) in after.items()}
+                spot = True
+            for i in [] if spot else alone:  # a poster's caption or a label can stand between the rank and the title
                 if i in after.values():
                     continue  # a title that is a number, such as "300"
                 near = range(i + 1, min(i + 4, len(rows)))
@@ -235,6 +257,25 @@ class Text:
         out.append((0.8, {i: rows[i]["body"] for i in short}))
         return out
 
+    def _usual(self, alone):
+        """{rank: (title, the same title above the rank)} if the page says every title twice, around its rank.
+
+        Only a title does that. The name of a director or a button between them stands there once."""
+        rows, found = self.rows, {}
+        text = lambda k: rows[k]["body"].casefold()  # noqa: E731
+        for i, last in zip(alone, [-1, *alone]):
+            above = range(i - 1, max(i - 5, last, -1), -1)
+            below = range(i + 1, min(i + 5, len(rows)))
+            pair = next(((k, u) for k in below for u in above if text(k) == text(u) and k not in alone and rows[k]["kind"] != "fact"), None)
+            if pair:
+                found[i] = pair
+        said = Counter(text(k) for k, _ in found.values())  # a button or a caption comes back at other ranks too
+        found = {i: pair for i, pair in found.items() if said[text(pair[0])] == 1}
+        if len(found) < max(3, 0.6 * len(alone)):
+            return {}
+        usual = Counter(k - i for i, (k, _) in found.items()).most_common(1)[0][0]
+        return {i: found.get(i) or (i + usual, None) for i in alone if i in found or i + usual < len(rows) and rows[i + usual]["kind"] in ("short", "often")}
+
     def messy(self):
         """Is there more here than titles? A plain list keeps every line."""
         noise = sum(r["kind"] in ("fact", "label", "prose", "often", "rank") for r in self.rows)
@@ -243,6 +284,8 @@ class Text:
 
     def choose(self):
         places = self.places()
+        if self.twice:
+            return {k: self.rows[k]["body"] for k in self.ranks}
         ranked = [p for w, p in places if w >= 1 and p and not all(i in p and p[i] == self.rows[i]["body"] for i in p)]
         if not self.messy():
             rest = lambda p: len(self.rows) - len(p)  # noqa: E731
@@ -268,7 +311,7 @@ class Text:
         chosen = self.choose()
         if self.messy():  # a line that is surely a title counts wherever it is
             for i, r in enumerate(self.rows):
-                if r["kind"] == "short" and r["hit"] == 2 and i not in chosen and not (i - 1 in chosen or i + 1 in chosen):
+                if r["kind"] == "short" and r["hit"] == 2 and i not in chosen and i not in self.twice.values() and not (i - 1 in chosen or i + 1 in chosen):
                     chosen[i] = r["body"]
         spots = sorted(chosen)
         if self.alone and spots and spots[0] < min(self.alone):  # each rank stands below its title
@@ -278,11 +321,17 @@ class Text:
         # "Heat 1995" is only read as a title and a year if most lines look like that, or if the library agrees.
         self.bare = sum(bool(BARE.match(b)) for b in chosen.values()) >= 0.6 * len(chosen)
         found, wins, full, seen = [], Counter(), Counter(), Counter()
+        longest, dated = 0, False
         for n, i in enumerate(spots):
             end = min(spots[n + 1] if n + 1 < len(spots) else len(self.rows), i + 14)
             block = [r for r in self.rows[i + 1:end]]
             if over:
                 block = [self.rows[i - 1]] + (block[:-1] if n + 1 < len(spots) else block)
+            if n + 1 == len(spots) and n >= 3:  # below the last title comes the rest of the page, which has dates of its own
+                block = block[:max(longest, 1)]
+                if not dated:
+                    block = [r for r in block if r["kind"] != "short" or not _years(r["text"])]
+            longest, dated = max(longest, len(block)), dated or any(r["kind"] != "prose" and _years(r["text"]) for r in block)
             found.append(self._one(chosen[i], self.rows[i], block, wins, full, seen))
         out = []
         for i, f in zip(spots, found):
@@ -295,7 +344,7 @@ class Text:
                 elif sum(wins.values()) < 3:  # nothing to learn from, but a mark in nearly every line divides something
                     f["title"] = next((t for rule, t in parts if rule in USUAL and len(spots) >= 5 and seen[rule] >= 0.8 * len(spots)), f["title"])
             out.append({**_entry(_tidy(f["title"]), f["year"], f["imdb"], None, f["kind"]), "line": i, "rank": self.ranks.get(i)})
-        used = set(spots)
+        used = {*spots, *self.twice.values()}
         return out, [{"line": i, "text": r["text"][:300]} for i, r in enumerate(self.rows) if i not in used]
 
     def _one(self, body, row, block, wins, full, seen):

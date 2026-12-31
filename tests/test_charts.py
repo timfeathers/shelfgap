@@ -137,3 +137,44 @@ def test_a_name_above_a_plain_list():
     assert listing.heading(left, entries[0]["line"]) == "Best Harbor Movies"
     mine = [{"key": 1, "title": "Best Harbor Movies", "original": "", "year": 1990, "type": "movie", "imdb": None, "tmdb": None}]
     assert len(importer.read(text, mine)[0]) == 5
+
+
+def test_many_lists_at_once_and_folders(c):
+    text = "Ada's Top 3\n1. Amber Harbor\n2. Lost River\n3. Paper Empire\n\nBen's Top 3\n1. Silent Orchard\n2. Amber Harbor\n3. Blue Door"
+    got = c("POST", "/api/import", {"text": text})
+    assert [(x["name"], x["ranked"], [e["keys"] for e in x["entries"]]) for x in got["lists"]] == [("Ada", True, [[1], [], [3]]), ("Ben", True, [[2], [1], []])]
+    assert len(c("POST", "/api/import", {"text": text, "one": True})["entries"]) == 5
+    ids = []
+    for x in got["lists"]:
+        rows = [{**e, "got": (e["keys"] or [None])[0]} for e in x["entries"]]
+        ids.append(c("POST", "/api/charts", {"name": x["name"], "ranked": True, "folder": " Lantern  House ", "whole": True, "rows": rows})["id"])
+    # The same list again takes the place of the old one, but only in its own folder.
+    again = c("POST", "/api/charts", {"name": "ben", "ranked": True, "folder": "Lantern House", "whole": True, "rows": [{"title": "Lost River"}, {"title": "Silent Orchard", "got": 2}]})
+    assert again == {"id": ids[1], "updated": True, "count": 2}
+    assert c("POST", "/api/charts", {"name": "Ben", "folder": "Other", "rows": [{"title": "Silent Orchard"}]})["id"] not in ids
+    kept = {x["id"]: x for x in c("GET", "/api/charts")["charts"]}
+    assert [(kept[i]["folder"], kept[i]["have"], kept[i]["unsure"], kept[i]["count"]) for i in ids] == [("Lantern House", 2, 0, 3), ("Lantern House", 1, 0, 2)]
+    other = next(i for i in kept if i not in ids)
+    assert kept[other]["unsure"] == 1 and "rows" not in kept[other]
+    c("POST", f"/api/charts/{other}/settle", {"n": 0, "key": 2, "no": []})
+    assert [(r["title"], r["key"], r["keys"]) for r in c("GET", f"/api/charts/{other}")["rows"]] == [("Silent Orchard", 2, [])]
+    c("POST", f"/api/charts/{other}/settle", {"n": 0, "key": None, "no": [2]})
+    assert c("GET", f"/api/charts/{other}")["rows"][0]["keys"] == []
+    c("POST", f"/api/charts/{other}/settle", {"n": 1, "key": 2}, 400)
+    c("POST", f"/api/charts/{other}/playlist", {"title": "Nothing"}, 400)  # you have none of its titles
+    c("POST", "/api/charts/move", {"charts": ids, "folder": "Shop"})
+    c("PATCH", f"/api/charts/{ids[0]}", {"folder": ""})
+    assert {x["id"]: x["folder"] for x in c("GET", "/api/charts")["charts"]} == {ids[0]: "", ids[1]: "Shop", other: "Other"}
+    c("POST", "/api/charts/drop", {"charts": ids})
+    assert [x["id"] for x in c("GET", "/api/charts")["charts"]] == [other]
+    c("GET", f"/api/charts/{ids[0]}", code=400)
+
+
+def test_folders_come_to_an_older_database(tmp_path):
+    store = Store(str(tmp_path))
+    with sqlite3.connect(store.path) as db:
+        db.execute("DROP TABLE charts")
+        db.execute("CREATE TABLE charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT)")
+        db.execute("INSERT INTO charts (name,link,at,ranked,data) VALUES ('Old','',1,1,'[]')")
+    for _ in range(2):
+        assert [(x["name"], x["folder"]) for x in Store(str(tmp_path)).charts()] == [("Old", "")]

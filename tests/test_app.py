@@ -486,3 +486,19 @@ def test_a_playlist_that_refreshes_by_itself(app, c, lib):
     r = next(x for x in c.call("GET", "/api/recipes")["recipes"] if x["id"] == r["id"])
     assert r["plan"] is None and "deleted" in r["last"]["said"]
     c.call("DELETE", f"/api/recipes/{r['id']}")
+
+
+def test_a_kept_list_becomes_a_playlist(c, lib):
+    movies = lib["movies"][:3][::-1]
+    rows = [{"title": m["title"], "year": m["year"], "rank": n, "got": m["key"]} for n, m in enumerate(movies, 1)] + [{"title": "Nobody Has This One", "year": 1950, "rank": 9}]
+    number = c.call("POST", "/api/charts", {"name": "Ada Quill", "folder": "Critics", "ranked": True, "rows": rows})["id"]
+    kept = lambda: next(x for x in c.call("GET", "/api/charts")["charts"] if x["id"] == number)  # noqa: E731
+    key = c.call("POST", f"/api/charts/{number}/playlist", {"title": "Critics: Ada Quill"}, 201)["key"]
+    try:
+        assert c.keys("playlist", key) == [m["key"] for m in movies]
+        saved = c.call("GET", f"/api/saved/playlist/{key}")
+        assert saved["have"] == 3 and [t["title"] for t in saved["todo"]] == ["Nobody Has This One"]
+        assert kept()["lists"] == [{"kind": "playlist", "key": key}] and kept()["have"] == 3
+    finally:
+        c.call("DELETE", f"/api/lists/playlist/{key}")
+    assert kept()["lists"] == []  # the list itself stays in Shelfgap

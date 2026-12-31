@@ -697,6 +697,11 @@ function showImport() {
   if (S.batch && !S.pasteFor) return showBatch();
   const forPage = S.pasteFor;
   const text = h("textarea", { rows: 12, "aria-label": "The list", placeholder: forPage ? "Open the page, select the list, copy it and paste it here." : "https://…\n\nor\n\nThe Godfather (1972)\nHeat (1995)\n…" });
+  // Browsers take minutes to paste a hundred pages into a text box, but no time to be handed the same text.
+  text.addEventListener("paste", (e) => {
+    const more = e.clipboardData?.getData("text/plain") || "";
+    if (more.length > 5000) { e.preventDefault(); text.setRangeText(more, text.selectionStart, text.selectionEnd, "end"); }
+  });
   const key = h("input", { autocomplete: "off", "aria-label": "TMDB key" }), keyBox = h("div", { className: "field", hidden: true });
   const error = h("p", { className: "error", role: "alert" }), go = h("button", { className: "primary" }, "Check against my library");
   const about = h("select", { "aria-label": "What is on the list", onchange: (e) => { S.importKind = e.target.value; which.hidden = S.importKind !== "episodes"; } }, ...[["", "Movies and TV shows"], ["show", "TV shows"], ["movie", "Movies"], ...(S.batch ? [] : [["episodes", "Episodes"]])].map(([v, t]) => h("option", { value: v }, t)));
@@ -716,11 +721,13 @@ function showImport() {
         running = go.disabled = false;
         return;
       }
-      const r = await api("/api/import", "POST", { text: text.value, kind: about.value, ...(key.value ? { tmdb_key: key.value } : {}) }, urls.length ? `Reading ${hostOf(urls[0])}…` : "Finding the titles in your library…");
+      const r = await api("/api/import", "POST", { text: text.value, kind: about.value, one: !!forPage, ...(key.value ? { tmdb_key: key.value } : {}) }, urls.length ? `Reading ${hostOf(urls[0])}…` : "Finding the titles in your library…");
       if (r.need_key) {
         keyBox.hidden = false;
         keyBox.replaceChildren(h("p", {}, r.refused ? "TMDB didn't accept that key. " : "TMDB links need a free key, once. ", h("a", { href: "https://www.themoviedb.org/settings/api", target: "_blank", rel: "noopener" }, "Get one from your TMDB account"), " and paste it here."), key);
         key.focus();
+      } else if (r.lists && !forPage) {
+        if (S.view.name === "import" && !S.view.tab) readLists(r, text.value, about.value);
       } else {
         const im = toReview({ ...r, name: r.name || fileName, link: r.link || forPage?.url }, text.value, { kind: about.value, to: S.keepOnly ? "source" : undefined });
         S.pasteFor = null;
@@ -737,7 +744,7 @@ function showImport() {
   $("main").replaceChildren(importTabs("import"), h("div", { className: "scroll" }, h("form", { className: "import", onsubmit: (e) => { e.preventDefault(); run(); } },
     h("h1", {}, forPage ? "Paste the list from this page" : "Import a list"),
     forPage ? h("p", { className: "kept" }, h("span", { className: "what" }, h("a", { href: /^https?:\/\//i.test(forPage.url) ? forPage.url : "https://" + forPage.url, target: "_blank", rel: "noopener noreferrer" }, forPage.url)), h("button", { type: "button", onclick: () => { S.pasteFor = null; showImport(); } }, S.batch ? "Back to all pages" : "Use another address"))
-      : h("p", { className: "soft" }, "Paste the address of the page a list is on, or several addresses, one on each line. You can also paste the list itself, or everything on its page: Shelfgap finds the titles between the scores, plots and names, and shows you what it left out."),
+      : h("p", { className: "soft" }, "Paste the address of the page a list is on, or several addresses, one on each line. You can also paste the list itself, or everything on its page: Shelfgap finds the titles between the scores, plots and names, and shows you what it left out. Many pages pasted one after another become a list each."),
     forPage && error, text, h("label", { className: "line" }, "What is on it?", about), which, keyBox, !forPage && error,
     !forPage && h("p", { className: "soft" }, "Some sites, such as IMDb, don't let programs read their pages. Copy the list there, or use the site's Export button and choose the CSV file here."),
     h("div", { className: "line" }, go, h("label", { className: "file" }, "Choose a CSV or text file", h("input", { type: "file", accept: ".csv,.txt,.tsv,text/*", onchange: async (e) => {
@@ -763,7 +770,7 @@ function showMatches() {
   const im = S.imported, count = (s) => im.rows.filter((r) => r.status === s).length;
   const name = h("input", { value: im.name, placeholder: "Name for the new list", "aria-label": "Name", maxLength: 200, oninput: (e) => { im.name = e.target.value; } });
   const to = h("select", { "aria-label": "Where to put them", onchange: (e) => { im.to = e.target.value; sync(); } },
-    h("option", { value: "playlist" }, "New playlist"), !im.charts && !im.parts && h("option", { value: "source" }, "No list, only keep it as a source"), ...S.sections.map((s) => h("option", { value: "c" + s.id }, `New collection in ${s.title}`)),
+    h("option", { value: "playlist" }, "New playlist"), !im.charts && !im.parts && h("option", { value: "source" }, "No playlist, only keep it in Shelfgap"), ...S.sections.map((s) => h("option", { value: "c" + s.id }, `New collection in ${s.title}`)),
     ...S.lists.filter((l) => !l.smart).map((l) => h("option", { value: `${l.kind}/${l.key}` }, `Add to ${l.title} (${l.kind})`)));
   const again = im.name && S.lists.find((l) => !l.smart && fold(l.title) === fold(im.name));
   if (im.to) to.value = im.to; else if (again) to.value = `${again.kind}/${again.key}`;
@@ -786,7 +793,7 @@ function showMatches() {
   const note = h("span", { className: "soft" });
   const sync = () => {
     const n = chosen().length, ticked = im.rows.filter((r) => r.use).length, t = target();
-    name.hidden = !!t.key || t.kind === "source"; go.disabled = saving; go.textContent = t.kind === "source" ? "Keep as a source" : t.key ? `Add ${plural(n, "title")}` : n ? `Create with ${plural(n, "title")}` : "Create an empty list";
+    name.hidden = !!t.key || t.kind === "source"; go.disabled = saving; go.textContent = t.kind === "source" ? "Keep it" : t.key ? `Add ${plural(n, "title")}` : n ? `Create with ${plural(n, "title")}` : "Create an empty list";
     note.textContent = t.kind === "collection" && ticked > n ? `${plural(ticked - n, "ticked title isn't", "ticked titles aren't")} in that library.` : "";
   };
   const called = (k) => { const i = S.byKey.get(k); return i ? `${i.title}${i.title.includes(`(${i.year})`) ? "" : ` (${i.year || "?"})`}${i.type === "show" ? ", TV" : ""}${S.sections.length > 2 ? `, ${S.sections.find((s) => s.id === i.section)?.title}` : ""}` : "Unknown"; };
@@ -795,7 +802,7 @@ function showMatches() {
     h("span", { className: "num pos-n" }, r.n),
     r.key ? poster(r.key) : wantedCover(r),
     h("div", { className: "what" }, opener(r.status === "owned" ? r.key : "n" + r.n, [r.title, r.year && `(${r.year})`].filter(Boolean).join(" ")),
-      h("div", { className: "s" }, r.status === "check" ? (r.keys.length > 1 ? "Which one is it?" : (S.byKey.get(r.key)?.year && fold(S.byKey.get(r.key).title) === fold(r.title) ? `Yours is from ${S.byKey.get(r.key).year}. Is it the same?` : `Is it ${called(r.key)}?`)) : r.said ? "In your library, as you confirmed" : TICK[r.status])),
+      h("div", { className: "s" }, r.status === "check" ? (r.keys.length > 1 ? "Which one is it?" : (!r.year && r.use ? `Taken as yours: ${called(r.key)}` : S.byKey.get(r.key)?.year && fold(S.byKey.get(r.key).title) === fold(r.title) ? `Yours is from ${S.byKey.get(r.key).year}. Is it the same?` : `Is it ${called(r.key)}?`)) : r.said ? "In your library, as you confirmed" : TICK[r.status])),
     r.status === "check" && r.keys.length > 1 && h("select", { className: "which", "aria-label": `Match for ${r.title}`, "data-f": "w" + r.n, onchange: (e) => { r.key = +e.target.value; r.use = true; rows.paint(); sync(); } },
       ...r.keys.map((k) => h("option", { value: k, selected: k === r.key }, called(k)))),
     r.status === "check" && h("button", { "data-f": "y" + r.n, onclick: () => decide([r], true) }, "Yes"),
@@ -835,14 +842,14 @@ function showMatches() {
   const drawTabs = () => tabs.replaceChildren(...[["all", "All", im.rows.length], ...Object.entries(TICK).map(([s, t]) => [s, t, count(s)]), ...(im.left?.length ? [["left", "Left out", im.left.length]] : [])].map(([s, t, n]) =>
     h("button", { "aria-pressed": String(im.show === s), onclick: () => { im.show = s; drawTabs(); filter(); } }, `${t} ${n.toLocaleString()}`)));
   // Where the list came from. It is kept with the titles, for the credits and for the combined ranking.
-  const from = h("input", { value: im.from || "", maxLength: 200, placeholder: "Name of the source", "aria-label": "Name of the source", oninput: (e) => { im.from = e.target.value; } });
+  const from = h("input", { value: im.from || "", maxLength: 200, placeholder: "Name of the list", "aria-label": "Name of the source", oninput: (e) => { im.from = e.target.value; } });
   const where = h("input", { value: im.link || "", inputMode: "url", placeholder: "Its link, if you like", "aria-label": "Link to the source", oninput: (e) => { im.link = e.target.value; } });
-  const sourceBar = im.parts ? h("div", { className: "bar soft" }, `From ${plural(im.parts.length, "source")}: ${names(im.parts.map((x) => x.from), 3)}`) : !im.charts && h("div", { className: "bar source" }, h("span", { className: "soft" }, "Source"), from, where, h("label", { title: "The place of each title then counts in the combined ranking" }, h("input", { type: "checkbox", checked: im.ranked, onchange: (e) => { im.ranked = e.target.checked; } }), "In order, best first"),
+  const sourceBar = im.parts ? h("div", { className: "bar soft" }, `From ${plural(im.parts.length, "list")}: ${names(im.parts.map((x) => x.from), 3)}`) : !im.charts && h("div", { className: "bar source" }, h("span", { className: "soft" }, "Source"), from, where, folderInput(im.folder, (v) => { im.folder = v; }), folderNames(), h("label", { title: "The place of each title then counts in the combined ranking" }, h("input", { type: "checkbox", checked: im.ranked, onchange: (e) => { im.ranked = e.target.checked; } }), "In order, best first"),
     im.next && h("button", { title: "This list is spread over several pages", onclick: () => holding(() => readRest(im)).then(() => { if (S.imported === im && S.view.name === "import" && !S.view.tab) showMatches(); }) }, "Goes on at another page. Read the rest"));
   const keepOnly = () => attempt(async () => {
-    if (!im.from?.trim()) { toast("Give the source a name first."); return from.focus(); }
+    if (!im.from?.trim()) { toast("Give the list a name first."); return from.focus(); }
     const r = await keepSource(im); S.imported = null; S.importKind = ""; S.keepOnly = true; await loadCharts(); showImport();
-    toast(`${r.updated ? "Updated" : "Kept"} ${im.from.trim()} with ${plural(r.count, "title")}. Paste the next one, or see the ranking.`, "See the ranking", showRanking);
+    toast(`${r.updated ? "Updated" : "Kept"} ${im.from.trim()} with ${plural(r.count, "title")}. Paste the next one, or see your kept lists.`, "See kept lists", () => showKept());
   });
   let saving = false;
   async function save() {
@@ -872,10 +879,10 @@ function showMatches() {
   }
   const missing = im.rows.filter((r) => r.status === "missing"), unsure = im.rows.filter((r) => r.status === "check");
   S.importRows = rows;
-  $("main").replaceChildren(h("div", { className: "bar" }, h("h1", { className: "grow" }, `You have ${(count("owned")).toLocaleString()} of ${im.rows.length.toLocaleString()}`),
-    missing.length > 0 && h("button", { onclick: () => download("missing.txt", missing.map((r) => [r.title, r.year && `(${r.year})`, r.imdb].filter(Boolean).join(" ")).join("\n") + "\n") }, "Save missing titles"),
-    h("button", { onclick: () => { S.imported = null; showImport(); } }, S.batch ? "Back to all pages" : "Start over")),
-  h("div", { className: "bar" }, tabs, unsure.length > 0 && h("button", { className: "primary", title: "Uses the match shown beside each title", onclick: () => decide(unsure, true) }, unsure.length === 1 ? "Yes to the one to check" : `Yes to all ${unsure.length.toLocaleString()} to check`), view), sourceBar || "", leftBar, rows.el, leftRows.el, im.part ? h("div", { className: "bar picked" }, h("span", { className: "grow" }), h("button", { className: "primary", onclick: () => { S.imported = null; showImport(); } }, "Done")) : h("div", { className: "bar picked" }, to, name, note, h("span", { className: "grow" }), go));
+  $("main").replaceChildren(h("div", { className: "bar" }, h("h1", { className: "grow" }, im.settle ? `${plural(unsure.length, "title")} to check` : `You have ${(count("owned")).toLocaleString()} of ${im.rows.length.toLocaleString()}`),
+    missing.length > 0 && !im.settle && h("button", { onclick: () => download("missing.txt", missing.map((r) => [r.title, r.year && `(${r.year})`, r.imdb].filter(Boolean).join(" ")).join("\n") + "\n") }, "Save missing titles"),
+    h("button", { onclick: () => { S.imported = null; showImport(); } }, S.batch ? "Back to all lists" : "Start over")),
+  h("div", { className: "bar" }, tabs, unsure.length > 0 && h("button", { className: "primary", title: "Uses the match shown beside each title", onclick: () => decide(unsure, true) }, unsure.length === 1 ? "Yes to the one to check" : `Yes to all ${unsure.length.toLocaleString()} to check`), view), sourceBar || "", leftBar, rows.el, leftRows.el, im.part || im.settle ? h("div", { className: "bar picked" }, h("span", { className: "grow" }), h("button", { className: "primary", onclick: () => { if (im.settle) share(im); S.imported = null; showImport(); } }, "Done")) : h("div", { className: "bar picked" }, to, name, note, h("span", { className: "grow" }), go));
   drawTabs(); filter(); sync();
 }
 function download(name, text) {

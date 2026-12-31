@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS series (id INTEGER PRIMARY KEY, name TEXT, poster TEX
 CREATE TABLE IF NOT EXISTS followed (id INTEGER PRIMARY KEY, name TEXT, films TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS unwanted (mark TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS sources (kind TEXT, key INTEGER, tmdb INTEGER, at INTEGER, news TEXT, PRIMARY KEY (kind, key));
-CREATE TABLE IF NOT EXISTS charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT);
+CREATE TABLE IF NOT EXISTS charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT, folder TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS chart_use (kind TEXT, key INTEGER, chart INTEGER, PRIMARY KEY (kind, key, chart));
 CREATE TABLE IF NOT EXISTS offers (mark TEXT, country TEXT, at INTEGER, data TEXT, PRIMARY KEY (mark, country));
 CREATE TABLE IF NOT EXISTS renames (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, state TEXT, data TEXT);
@@ -60,6 +60,8 @@ class Store:
             if columns and not db.execute("SELECT 1 FROM sqlite_master WHERE name='episodes'").fetchone():
                 db.execute("DELETE FROM settings WHERE key='synced'")  # read the library again, for the names of the episodes
             db.executescript(SCHEMA)
+            if "folder" not in [r["name"] for r in db.execute("PRAGMA table_info(charts)")]:
+                db.execute("ALTER TABLE charts ADD COLUMN folder TEXT DEFAULT ''")
             if fresh:  # lists imported before sources were kept apart become one source each, without an order
                 for r in db.execute("SELECT kind,key,name,data FROM saved ORDER BY name COLLATE NOCASE").fetchall():
                     rows = [{**{f: x.get(f) for f in ("title", "year", "imdb", "tmdb", "kind", "original")}, "key": x.get("got"), "no": x.get("no") or [], "rank": None}
@@ -112,6 +114,10 @@ class Store:
             item["genres"] = json.loads(item["genres"])
         return {"sections": sections, "items": items}
 
+    def episode_counts(self):
+        with self.db() as db:
+            return {r["key"]: r["episodes"] or 0 for r in db.execute("SELECT key,episodes FROM items WHERE type='show'")}
+
     def for_matching(self):
         with self.db() as db:
             return [dict(r) for r in db.execute(
@@ -156,20 +162,20 @@ class Store:
             out = []
             for r in db.execute("SELECT * FROM charts ORDER BY name COLLATE NOCASE, id"):
                 data = json.loads(r["data"])
-                out.append({"id": r["id"], "name": r["name"], "link": r["link"], "at": r["at"], "ranked": bool(r["ranked"]), "tmdb": r["tmdb"],
+                out.append({"id": r["id"], "name": r["name"], "link": r["link"], "at": r["at"], "ranked": bool(r["ranked"]), "tmdb": r["tmdb"], "folder": r["folder"] or "",
                             "count": len(data), "lists": uses.get(r["id"], []), **({"rows": data} if rows else {})})
             return out
 
-    def chart_put(self, number, name, link, at, ranked, tmdb, rows):
+    def chart_put(self, number, name, link, at, ranked, tmdb, rows, folder=""):
         with self.db() as db:
             if number:
-                db.execute("UPDATE charts SET name=?,link=?,at=?,ranked=?,tmdb=?,data=? WHERE id=?", (name, link, at, int(ranked), tmdb, json.dumps(rows), number))
+                db.execute("UPDATE charts SET name=?,link=?,at=?,ranked=?,tmdb=?,data=?,folder=? WHERE id=?", (name, link, at, int(ranked), tmdb, json.dumps(rows), folder, number))
                 return number
-            return db.execute("INSERT INTO charts (name,link,at,ranked,tmdb,data) VALUES (?,?,?,?,?,?)", (name, link, at, int(ranked), tmdb, json.dumps(rows))).lastrowid
+            return db.execute("INSERT INTO charts (name,link,at,ranked,tmdb,data,folder) VALUES (?,?,?,?,?,?,?)", (name, link, at, int(ranked), tmdb, json.dumps(rows), folder)).lastrowid
 
     def chart_edit(self, number, **fields):
         with self.db() as db:
-            for f in ("name", "link", "ranked"):
+            for f in ("name", "link", "ranked", "folder", "data"):
                 if f in fields:
                     db.execute(f"UPDATE charts SET {f}=? WHERE id=?", (fields[f], number))
 
@@ -177,10 +183,14 @@ class Store:
         with self.db() as db:
             db.execute("INSERT OR IGNORE INTO chart_use VALUES (?,?,?)" if on else "DELETE FROM chart_use WHERE kind=? AND key=? AND chart=?", (kind, key, number))
 
-    def chart_drop(self, number):
+    def charts_move(self, numbers, folder):
         with self.db() as db:
-            db.execute("DELETE FROM charts WHERE id=?", (number,))
-            db.execute("DELETE FROM chart_use WHERE chart=?", (number,))
+            db.executemany("UPDATE charts SET folder=? WHERE id=?", [(folder, n) for n in numbers])
+
+    def charts_drop(self, numbers):
+        with self.db() as db:
+            db.executemany("DELETE FROM charts WHERE id=?", [(n,) for n in numbers])
+            db.executemany("DELETE FROM chart_use WHERE chart=?", [(n,) for n in numbers])
 
     def sources(self):
         """The TMDB lists that saved lists follow: {(kind, key): {tmdb, at, news}}"""

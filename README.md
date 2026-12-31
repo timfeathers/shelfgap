@@ -142,7 +142,7 @@ don't agree, and makes a playlist: best first, in the list's order, or in season
 missing episodes check has run.
 
 You can paste many addresses, one on each line. Shelfgap reads each page and shows a result for it. Then you put them all
-in one list, or keep each as a source for the combined ranking. It follows a site's robots.txt and says who it is, so some
+in one list, or keep each as a list of its own. It follows a site's robots.txt and says who it is, so some
 sites, such as IMDb, refuse. Copy and paste the list from those. Pages that only build their list in a browser need
 that too. Shelfgap only reads pages from the public internet, never from your own network.
 
@@ -155,10 +155,17 @@ you don't have yet. When a missing title turns up in Plex, Shelfgap offers to ad
 A list you imported before this feature existed can be imported again: choose "Add to" and the list's name, and only
 the missing titles are new.
 
-### Sources and the combined ranking
+You can also paste many lists in one go, such as the pages with the top 10 of many people, one page after another.
+Shelfgap sees where the count starts over or where a new heading of the same kind begins, and names each list after its
+heading. If it was one list after all, press **It's one list**.
 
-**Sources** keeps every list you imported as it was published, with its name, link and date. **Combined ranking** makes one
-ranking from all of them, or from the ones you tick. Think of each list as a jury member: first place gets 100 points,
+### Kept lists and the combined ranking
+
+**Kept lists** has every list you imported as it was published, with its name, link and date. They stay in Shelfgap, in
+folders if you like, and don't fill up Plex. Tick the ones you want there and press **Make playlists in Plex**. You can put
+the same words in front of each name, so they stay together. **More** takes them out of Plex again.
+
+**Combined ranking** makes one ranking from all of them, from one folder, or without the lists you leave out. Think of each list as a jury member: first place gets 100 points,
 number 10 gets 87, number 50 gets 55 and number 100 gets 38, and the points are added up. How long a list is doesn't
 change that. A list without an order gives all its titles the same, 73 points or fewer. Equal points are settled by the
 number of lists, then the best place, then the rating. You can also favor being on many lists, or high places.

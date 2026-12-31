@@ -1,7 +1,7 @@
 "use strict";
-// Sources: each list you imported, as it was published. And one ranking made from all of them.
+// One ranking made from the lists you keep, and what a playlist says about where it came from.
 const LEAN = { even: "Balanced", many: "Favor being on many lists", high: "Favor high places" };
-const R = { data: null, tab: "all", have: "", lean: "even", q: "", take: 100, at: 0, off: new Set((() => { try { return JSON.parse(localStorage.getItem("sources-off")) || []; } catch { return []; } })()) };
+const R = { data: null, tab: "all", have: "", lean: "even", q: "", take: 100, at: 0, folder: null, off: new Set((() => { try { return JSON.parse(localStorage.getItem("sources-off")) || []; } catch { return []; } })()) };
 const onDay = (at) => (at ? new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "");
 const loadCharts = async () => { S.charts = (await api("/api/charts")).charts; };
 const chartsOf = (l) => S.charts.filter((c) => c.lists.some((x) => same(x, l)));
@@ -10,36 +10,19 @@ const chartFacts = (c) => [plural(c.count, "title"), c.ranked ? "in order" : "no
 
 function importTabs(here) {
   const tab = (id, text, go) => h("button", { "aria-pressed": String(here === id), onclick: go }, text);
-  return h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("import", "Import a list", () => showImport()), tab("sources", `Sources ${S.charts.length.toLocaleString()}`, showSources), tab("ranking", "Combined ranking", showRanking)));
+  return h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("import", "Import a list", () => showImport()), tab("sources", `Kept lists ${S.charts.length.toLocaleString()}`, () => { K.folder = null; showKept(); }), tab("ranking", "Combined ranking", showRanking)));
 }
 function openTab(id) {
   S.view = { name: "import", tab: id }; S.target = null; document.body.classList.remove("show-side"); drawSide();
 }
-const importPage = (tab) => (tab === "sources" ? showSources() : tab === "ranking" ? showRanking() : showImport());
+const importPage = (tab) => (tab === "sources" ? showKept() : tab === "ranking" ? showRanking() : showImport());
 
-// --- the sources ---------------------------------------------------------------
-function showSources() {
-  openTab("sources");
-  const rows = new Rows((c) => h("div", { className: "row" },
-    h("label", { title: "Count it in the combined ranking" }, h("input", { type: "checkbox", checked: !R.off.has(c.id), "aria-label": `Count ${c.name} in the ranking`, "data-f": "c" + c.id, onchange: (e) => { e.target.checked ? R.off.delete(c.id) : R.off.add(c.id); localStorage.setItem("sources-off", JSON.stringify([...R.off])); say(); } })),
-    h("div", { className: "what" }, h("div", { className: "t" }, chartName(c)), h("div", { className: "s", title: usedIn(c) }, [...chartFacts(c), usedIn(c)].filter(Boolean).join(" · "))),
-    h("button", { onclick: () => editChart(c, showSources) }, "Edit"),
-    h("button", { className: "icon", "aria-label": `Delete ${c.name}`, title: "Delete this source", onclick: async () => {
-      if (!(await ask(`Delete the source ${c.name}?`, "It no longer counts in the ranking. Your playlists and collections stay as they are.", "Delete", true))) return;
-      await attempt(async () => { await api(`/api/charts/${c.id}`, "DELETE"); await loadCharts(); showSources(); });
-    } }, "✕")), { plain: true });
-  const usedIn = (c) => { const l = c.lists.map((x) => S.lists.find((y) => same(x, y))?.title).filter(Boolean); return l.length ? `in ${names(l, 3)}` : ""; };
-  const count = h("span", { className: "grow soft" }), say = () => { const n = S.charts.filter((c) => !R.off.has(c.id)).length; count.textContent = `${n.toLocaleString()} of ${plural(S.charts.length, "source")} counted in the ranking. Untick one to leave it out.`; };
-  $("main").replaceChildren(importTabs("sources"), ...(S.charts.length ? [h("div", { className: "bar" }, count), rows.el]
-    : [h("div", { className: "empty" }, h("h1", {}, "No sources yet"), h("p", {}, "Every list you import is kept here as it was published, with its name and link. You can put several in one playlist, or combine them all into one ranking."))]));
-  say(); if (S.charts.length) rows.set(S.charts, 0);
-}
 function editChart(c, then) {
-  const name = h("input", { value: c.name, required: true, maxLength: 200 }), link = h("input", { value: c.link, inputMode: "url", placeholder: "https://…" }), ranked = h("input", { type: "checkbox", checked: c.ranked }), error = h("p", { className: "error", role: "alert" });
+  const name = h("input", { value: c.name, required: true, maxLength: 200 }), folder = folderInput(c.folder, () => {}), link = h("input", { value: c.link, inputMode: "url", placeholder: "https://…" }), ranked = h("input", { type: "checkbox", checked: c.ranked }), error = h("p", { className: "error", role: "alert" });
   dialog(h("form", { onsubmit: async (e) => {
     e.preventDefault(); error.textContent = "";
-    try { await holding(async () => { await api(`/api/charts/${c.id}`, "PATCH", { name: name.value, link: link.value, ranked: ranked.checked }); await loadCharts(); closeDialog(); then(); }); } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, "Edit source"), h("label", { className: "field" }, "Name", name), h("label", { className: "field" }, "Link, if there is one", link),
+    try { await holding(async () => { await api(`/api/charts/${c.id}`, "PATCH", { name: name.value, folder: folder.value, link: link.value, ranked: ranked.checked }); await loadCharts(); closeDialog(); then(); }); } catch (err) { error.textContent = err.message; }
+  } }, h("h2", {}, "Edit list"), h("label", { className: "field" }, "Name", name), h("label", { className: "field" }, "Folder", folder), folderNames(), h("label", { className: "field" }, "Link, if there is one", link),
   h("label", { className: "check" }, ranked, "The titles are in order, best first"), error, h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   name.focus();
 }
@@ -58,8 +41,9 @@ const creditText = (l) => { const c = chartsOf(l); return c.length ? `Sources: $
 let rankRows;
 async function showRanking() {
   openTab("ranking");
-  const ids = S.charts.filter((c) => !R.off.has(c.id)).map((c) => c.id), view = S.view;
-  if (!ids.length) return $("main").replaceChildren(importTabs("ranking"), h("div", { className: "empty" }, h("h1", {}, "Nothing to combine yet"), h("p", {}, S.charts.length ? "Tick at least one list under Sources." : "Import a few top lists first. Each movie then gets points for every list it is on and for how high it is there, and you see them all in one ranking.")));
+  if (!S.charts.some((c) => c.folder === R.folder)) R.folder = null;
+  const ids = S.charts.filter((c) => !R.off.has(c.id) && (R.folder === null || c.folder === R.folder)).map((c) => c.id), view = S.view;
+  if (!ids.length) return $("main").replaceChildren(importTabs("ranking"), R.folder !== null ? h("div", { className: "bar" }, fromFolder()) : "", h("div", { className: "empty" }, h("h1", {}, "Nothing to combine yet"), h("p", {}, S.charts.length ? "All of these lists are left out of the ranking. To count one, tick it under Kept lists and press More." : "Import a few top lists first. Each movie then gets points for every list it is on and for how high it is there, and you see them all in one ranking.")));
   $("main").replaceChildren(importTabs("ranking"), h("div", { className: "empty soft" }, "Loading…"));
   await attempt(async () => {
     const d = await api("/api/ranking", "POST", { charts: ids, lean: R.lean }, "Combining your lists…");
@@ -70,6 +54,8 @@ async function showRanking() {
 }
 /** Titles that only one list has, the ones it puts highest first. */
 const oddOnes = (d) => d.titles.filter((t) => t.places.length === 1).sort((a, b) => (a.places[0][1] || 9999) - (b.places[0][1] || 9999) || (b.rating || 0) - (a.rating || 0) || a.place - b.place);
+/** Which lists to combine: all of them, or those in one folder. */
+const fromFolder = () => folders().length > 0 && h("select", { "aria-label": "Which lists", onchange: (e) => { R.folder = e.target.selectedIndex ? e.target.value : null; R.at = 0; showRanking(); } }, h("option", { value: "" }, "All kept lists"), folders().map((f) => h("option", { value: f, selected: R.folder === f }, f)));
 function drawRanking() {
   const d = R.data, total = d.charts.length, odd = R.tab === "odd", next = R.tab === "next", unseen = d.titles.filter((t) => S.byKey.get(t.key) && !S.byKey.get(t.key).watched), name = (id) => d.by.get(id).name;
   const visible = () => { const q = fold(R.q); return (odd ? oddOnes(d) : next ? unseen : d.titles).filter((t) => (next || !R.have || (R.have === "mine") === !!t.key) && (!q || (" " + fold(t.title)).includes(" " + q))); };
@@ -92,7 +78,7 @@ function drawRanking() {
   const none = h("div", { className: "empty", hidden: true }, h("p", {}, "Nothing fits what you chose above."));
   const go = h("button", { className: "primary", onclick: () => listFromRanking(visible().slice(0, R.take || undefined), d, R.tab) });
   $("main").replaceChildren(importTabs("ranking"),
-    h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("all", `Ranking ${d.titles.length.toLocaleString()}`), tab("next", `Watch next ${unseen.length.toLocaleString()}`), tab("odd", `On one list only ${oddOnes(d).length.toLocaleString()}`)), h("span", { className: "soft" }, `From ${plural(total, "source")}`), h("button", { className: "quiet", onclick: howCounted }, "How is this counted?")),
+    h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("all", `Ranking ${d.titles.length.toLocaleString()}`), tab("next", `Watch next ${unseen.length.toLocaleString()}`), tab("odd", `On one list only ${oddOnes(d).length.toLocaleString()}`)), h("span", { className: "soft" }, `From ${plural(total, "list")}`), fromFolder(), h("button", { className: "quiet", onclick: howCounted }, "How is this counted?")),
     h("div", { className: "bar" }, h("input", { type: "search", value: R.q, placeholder: "Find a title", "aria-label": "Find a title", oninput: (e) => { R.q = e.target.value; redraw(); } }),
       !next && pick("have", "Which titles", [["", "All titles"], ["mine", "In your library"], ["not", "Not in your library"]], () => redraw()), !odd && pick("lean", "What counts most", Object.entries(LEAN), () => { R.at = 0; showRanking(); }), viewBar(() => rankRows)),
     ...(odd && total < 3 ? [h("div", { className: "bar soft" }, "This gets interesting with more lists. With only a few, most titles are on just one.")] : []), rankRows.el, none,
@@ -116,7 +102,7 @@ function howCounted(back) {
 }
 /** Goes through the same page as an import, so titles you don't have are remembered with the new list. */
 function listFromRanking(titles, d, tab) {
-  const [name, what] = { odd: ["On one list only", "Titles that only one list mentions"], next: ["Watch next", "The best titles you hadn't watched"] }[tab] || [`Best of ${plural(d.charts.length, "list")}`, "Combined ranking"];
+  const [name, what] = { odd: ["On one list only", "Titles that only one list mentions"], next: ["Watch next", "The best titles you hadn't watched"] }[tab] || [`${R.folder ? `${R.folder}: best` : "Best"} of ${plural(d.charts.length, "list")}`, "Combined ranking"];
   S.imported = { name, charts: d.charts.map((c) => c.id), show: "all", left: [],
     about: `${what}, from ${plural(d.charts.length, "list")} on ${new Date().toLocaleDateString(undefined, { dateStyle: "medium" })}.`,
     rows: titles.map((t, n) => ({ title: t.title, year: t.year, imdb: t.imdb, tmdb: t.tmdb, kind: t.kind, original: t.original, status: t.key ? "owned" : t.maybe ? "check" : "missing", keys: [t.key || t.maybe].filter(Boolean), key: t.key || t.maybe, use: !!t.key, n: n + 1 })) };

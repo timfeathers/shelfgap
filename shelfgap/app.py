@@ -13,7 +13,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from . import episodes as eps
 from . import drives as disks
 from . import __version__
-from . import charts, cleanup, importer, listing, mistakes, moving, naming, offers, people, records, saved, surprise, titles, toplist, wanted, webpage
+from . import charts, cleanup, importer, listing, mistakes, moving, naming, offers, people, records, saved, several, surprise, titles, toplist, wanted, webpage
 from .auth import Auth
 from .filters import Filters
 from .plex import PinSignIn, Plex, PlexError, SignInNeeded
@@ -25,7 +25,7 @@ KINDS = ("playlist", "collection")
 def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
     app = Flask(__name__)
     app.tvmaze = eps.TVmaze()
-    app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+    app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024  # hundreds of pages in one document
     data_dir = data or os.environ.get("DATA_DIR", "/data")
     store = Store(data_dir)
     url = (url or os.environ.get("PLEX_URL") or "http://localhost:32400").rstrip("/")
@@ -844,6 +844,9 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     # --- importing lists ---------------------------------------------------
 
+    def ordered(entries):
+        return sum(bool(e.get("rank")) for e in entries) >= 0.8 * len(entries)
+
     @app.post("/api/import")
     def import_list():
         data = body()
@@ -861,12 +864,20 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             except importer.NeedKey:
                 return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
         else:
+            lists = [] if data.get("plain") or data.get("one") else importer.read_several(text, items, kind)
+            if lists:
+                # Matched in one go, because each time it has to learn the whole library first.
+                found = iter(importer.match([e for x in lists for e in x["entries"]], items))
+                for x in lists:
+                    x["ranked"] = ordered(x["entries"])
+                    x["entries"] = [next(found) for _ in x["entries"]]
+                return jsonify(lists=lists, folder=several.folder(text, lists))
             entries, left = importer.read(text, items, bool(data.get("plain")), kind)
             name = listing.heading(left, min((e.get("line") or 0 for e in entries), default=0))
         if not entries:
             raise ValueError("Shelfgap found no titles on that page. Some pages only show their list in a browser: open it, copy the list and paste it here." if page
                              else "No titles found in that. Paste the list itself, or choose a CSV file.")
-        return jsonify(name=name, source=where[1] if where and where[0] == "tmdb" else None, text=text, **page, ranked=sum(bool(e.get("rank")) for e in entries) >= 0.8 * len(entries), entries=importer.match(entries, items), left=left)
+        return jsonify(name=name, source=where[1] if where and where[0] == "tmdb" else None, text=text, **page, ranked=ordered(entries), entries=importer.match(entries, items), left=left)
 
     @app.post("/api/import/episodes")
     def import_episodes():
@@ -1055,7 +1066,69 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     @app.get("/api/charts")
     def show_charts():
-        return jsonify(charts=store.charts())
+        items, kept, out = store.for_matching(), store.charts(rows=True), []
+        found, episodes = charts.check(kept, items), store.episode_counts()
+        for c in kept:
+            mine = {x["key"] for x in found[c["id"]] if x["key"]}
+            del c["rows"]
+            out.append({**c, "have": len(mine), "unsure": sum(bool(x["keys"]) for x in found[c["id"]]), "episodes": sum(episodes.get(k, 0) for k in mine)})
+        return jsonify(charts=out)
+
+    def one_chart(number):
+        found = next((c for c in store.charts(rows=True) if c["id"] == number), None)
+        if not found:
+            raise ValueError("That list isn't kept any more. Reload the page.")
+        return found
+
+    @app.get("/api/charts/<int:number>")
+    def show_chart(number):
+        c = one_chart(number)
+        c["rows"] = [{**{f: r[f] for f in charts.FIELDS}, "rank": r["rank"], **m} for r, m in zip(c["rows"], charts.check([c], store.for_matching())[number])]
+        return jsonify(c)
+
+    @app.post("/api/charts/<int:number>/settle")
+    def settle_chart(number):
+        """You said which title of the library this is, or that it is none of them."""
+        data = body()
+        n, key, no = data.get("n"), data.get("key"), ints(data.get("no") or [])
+        with write_lock:
+            rows = one_chart(number)["rows"]
+            if type(n) is not int or not 0 <= n < len(rows) or not (key is None or type(key) is int):
+                raise ValueError("Expected a title")
+            rows[n].update(key=key, no=no)
+            store.chart_edit(number, data=json.dumps(rows))
+        return jsonify(ok=True)
+
+    @app.post("/api/charts/<int:number>/playlist")
+    def chart_playlist(number):
+        """Make a playlist in Plex from a list that is kept here. What is missing is remembered with it."""
+        title = title_of(body())
+        with write_lock:
+            c = one_chart(number)
+            found = [x["key"] for x in charts.check([c], store.for_matching())[number]]
+            keys = list(dict.fromkeys(k for k in found if k))
+            if not keys:
+                raise ValueError(f"You have none of the titles on {c['name']} yet.")
+            fits, _ = usable("playlist", keys)
+            key = plex().create("playlist", title, fits)
+            store.saved_put("playlist", key, title, None, [{**{f: r[f] for f in charts.FIELDS}, "got": k, "skip": False, "no": r["no"], **({"src": c["tmdb"]} if c["tmdb"] else {})} for r, k in zip(c["rows"], found)])
+            if c["tmdb"]:
+                store.set_source("playlist", key, c["tmdb"], int(time.time()), [])
+            store.chart_use(number, "playlist", key)
+        return jsonify(key=key, titles=len(keys)), 201
+
+    @app.post("/api/charts/move")
+    def move_charts():
+        store.charts_move(ints(body().get("charts")), folder_of(body()))
+        return jsonify(ok=True)
+
+    @app.post("/api/charts/drop")
+    def drop_charts():
+        store.charts_drop(ints(body().get("charts")))
+        return jsonify(ok=True)
+
+    def folder_of(data):
+        return " ".join(str(data.get("folder") or "").split())[:100]
 
     @app.post("/api/charts")
     def save_chart():
@@ -1066,12 +1139,13 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if not name:
             raise ValueError("Give the source a name.")
         tmdb, use = data.get("source") if type(data.get("source")) is int else None, data.get("list")
+        folder = folder_of(data)
         link = charts.link(data.get("link")) or (f"https://www.themoviedb.org/list/{tmdb}" if tmdb else "")
         with write_lock:
-            old = next((c for c in store.charts(rows=True) if tmdb and c["tmdb"] == tmdb or c["link"] == link and importer.fold(c["name"]) == importer.fold(name) and c["at"]), None)
+            old = next((c for c in store.charts(rows=True) if tmdb and c["tmdb"] == tmdb or c["link"] == link and importer.fold(c["name"]) == importer.fold(name) and c["at"] and (link or c["folder"] == folder)), None)
             if old:
-                rows = rows if tmdb else charts.join(old["rows"], rows)
-            number = store.chart_put(old and old["id"], name, link, int(time.time()), bool(data.get("ranked")), tmdb, rows)
+                rows = rows if tmdb or data.get("whole") else charts.join(old["rows"], rows)
+            number = store.chart_put(old and old["id"], name, link, int(time.time()), bool(data.get("ranked")), tmdb, rows, folder or (old["folder"] if old else ""))
             if isinstance(use, dict) and type(use.get("key")) is int:
                 check_kind(use.get("kind"))
                 store.chart_use(number, use["kind"], use["key"])
@@ -1088,6 +1162,8 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             change["link"] = charts.link(data["link"])
             if str(data["link"] or "").strip() and not change["link"]:
                 raise ValueError("That doesn't look like a web address.")
+        if "folder" in data:
+            change["folder"] = folder_of(data)
         if "ranked" in data:
             change["ranked"] = int(bool(data["ranked"]))
         store.chart_edit(number, **change)
@@ -1095,7 +1171,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     @app.delete("/api/charts/<int:number>")
     def drop_chart(number):
-        store.chart_drop(number)
+        store.charts_drop([number])
         return jsonify(ok=True)
 
     @app.post("/api/charts/use")

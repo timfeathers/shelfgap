@@ -32,8 +32,17 @@ async function readRest(im) {
   stop();
 }
 
+/** Pasted text that holds several lists. They go through the same page as many addresses do. */
+function readLists(r, text, kind) {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  S.batch = { kind, text, folder: r.folder || "", pages: r.lists.map((x, n) => { const p = { url: `list ${n + 1}`, state: "done", use: true }; p.im = toReview({ ...x, name: x.name }, lines.slice(x.start, x.end).join("\n"), { part: p, kind, whole: true }); return p; }) };
+  showBatch();
+}
+/** Titles that could be more than one movie, or that only look alike. The others with a single match are taken as yours. */
+const doubtful = (r) => r.status === "check" && !r.use;
+
 function readPages(urls, kind) {
-  const batch = S.batch = { kind, pages: urls.map((url) => ({ url, state: "waiting", use: true })) }, hosts = new Set();
+  const batch = S.batch = { kind, folder: "", pages: urls.map((url) => ({ url, state: "waiting", use: true })) }, hosts = new Set();
   const again = () => { if (S.batch === batch && S.view.name === "import" && !S.view.tab && !S.imported && !S.pasteFor) showBatch(); };
   const work = async () => {
     for (;;) {
@@ -55,14 +64,15 @@ function readPages(urls, kind) {
 let batchRows;
 function showBatch() {
   const b = S.batch, at = batchRows?.el.isConnected ? batchRows.at : 0, busyWith = b.pages.filter((p) => p.state === "waiting" || p.state === "reading").length, failed = b.pages.filter((p) => p.state === "failed").length;
+  const unsure = (im) => im.rows.filter(doubtful).length;
   const ready = () => b.pages.filter((p) => p.im && p.use), sum = (im, s) => im.rows.filter((r) => r.status === s).length;
-  const about = (p) => (p.im && p.state === "done" ? [plural(p.im.rows.length, "title"), `${sum(p.im, "owned").toLocaleString()} in your library`, sum(p.im, "check") && `${sum(p.im, "check").toLocaleString()} to check`, p.im.ranked ? "in order" : "no order", p.im.next && "goes on at another page"].filter(Boolean).join(" · ")
+  const about = (p) => (p.im && p.state === "done" ? [plural(p.im.rows.length, "title"), `${(p.im.rows.length - sum(p.im, "missing") - unsure(p.im)).toLocaleString()} in your library`, unsure(p.im) && `${unsure(p.im).toLocaleString()} to check`, p.im.ranked ? "in order" : "no order", p.im.next && "goes on at another page"].filter(Boolean).join(" · ")
     : p.state === "failed" ? p.error.replace(/ Open the page yourself.*/, "") : p.state === "reading" ? "Reading…" : "Waiting");
   batchRows = new Rows((p) => h("div", { className: "row" + (p.state === "failed" ? " failed" : "") },
     h("label", {}, h("input", { type: "checkbox", checked: p.use && !!p.im, disabled: !p.im, "aria-label": `Use ${p.im?.from || p.url}`, "data-f": "c" + p.url, onchange: (e) => { p.use = e.target.checked; sync(); } })),
-    h("div", { className: "what" }, h("div", { className: "t", title: p.url }, p.im ? p.im.from : p.url.replace(/^https?:\/\//, "")), h("div", { className: "s", title: about(p) }, (p.im ? hostOf(p.url) + " · " : "") + about(p))),
+    h("div", { className: "what" }, h("div", { className: "t", title: p.url }, p.im ? p.im.from : p.url.replace(/^https?:\/\//, "")), h("div", { className: "s", title: about(p) }, (p.im && !b.text ? hostOf(p.url) + " · " : "") + about(p))),
     p.im?.next && p.state === "done" && h("button", { title: "This list is spread over several pages", onclick: () => { p.state = "reading"; sync(); readRest(p.im).then(() => { p.state = "done"; if (S.batch === b && !S.imported && S.view.name === "import" && !S.view.tab) showBatch(); }); showBatch(); } }, "Read the rest"),
-    p.im && p.state === "done" && h("button", { onclick: () => { S.imported = p.im; showImport(); } }, sum(p.im, "check") ? "Check" : "Look"),
+    p.im && p.state === "done" && h("button", { onclick: () => { S.imported = p.im; showImport(); } }, unsure(p.im) ? "Check" : "Look"),
     p.state === "failed" && h("button", { onclick: () => { p.state = "waiting"; readAgain(p); } }, "Try again"),
     p.state === "failed" && h("button", { onclick: () => { S.pasteFor = p; showImport(); } }, "Paste it")), { plain: true });
   const readAgain = async (p) => {
@@ -71,18 +81,26 @@ function showBatch() {
     if (S.batch === b && !S.imported && !S.pasteFor && S.view.name === "import" && !S.view.tab) showBatch();
   };
   const one = h("button", { onclick: () => { S.imported = together(ready().map((p) => p.im)); showImport(); } }), each = h("button", { className: "primary", onclick: () => keepEach() }), note = h("span", { className: "grow soft" });
+  const settle = h("button", { title: "Titles that could be more than one movie, each once for all lists", onclick: () => {
+    const im = together(ready().filter((p) => unsure(p.im)).map((p) => p.im)); im.rows = im.rows.filter((r) => r.same.some(doubtful)); im.settle = true; S.imported = im; showImport();
+  } });
   const sync = () => {
     const n = ready().length;
-    one.textContent = "Put them all in one list"; each.textContent = `Keep ${plural(n, "source")}`; one.disabled = each.disabled = !n || busyWith > 0;
-    note.textContent = "Sources count in the combined ranking.";
+    one.textContent = "Put them all in one list"; each.textContent = `Keep ${plural(n, "list")}`; one.disabled = each.disabled = !n || busyWith > 0;
+    note.textContent = "Kept lists stay in Shelfgap. You choose later which ones go to Plex.";
+    const odd = busyWith ? 0 : new Set(ready().flatMap((p) => p.im.rows.filter(doubtful).map(markOf))).size;
+    settle.hidden = !odd; settle.textContent = `Check ${plural(odd, "title")}`;
   };
   const keepEach = () => attempt(async () => {
-    const list = ready(), stop = busy("Keeping the sources…");
-    try { for (const p of list) await keepSource(p.im); } finally { stop(); }
-    S.batch = null; await loadCharts(); showSources(); toast(`Kept ${plural(list.length, "source")}.`, "See the ranking", showRanking);
+    const list = ready(), stop = busy("Keeping the lists…");
+    try { for (const p of list) await keepSource(Object.assign(p.im, { folder: b.folder })); } finally { stop(); }
+    S.batch = null; await loadCharts(); Object.assign(K, { folder: b.folder.trim() || null, q: "", show: "", at: 0 }); K.picked.clear(); showKept(); toast(`Kept ${plural(list.length, "list")}. Tick the ones you want in Plex.`);
   });
-  $("main").replaceChildren(importTabs("import"), h("div", { className: "bar" }, h("h1", { className: "grow" }, busyWith ? `Reading ${plural(b.pages.length, "page")}, ${busyWith.toLocaleString()} to go` : `Read ${(b.pages.length - failed).toLocaleString()} of ${plural(b.pages.length, "page")}`),
-    h("button", { onclick: () => { S.batch = null; showImport(); } }, "Start over")), batchRows.el, h("div", { className: "bar picked" }, note, one, each));
+  $("main").replaceChildren(importTabs("import"), h("div", { className: "bar" }, h("h1", { className: "grow" }, b.text ? `Found ${plural(b.pages.length, "list")}` : busyWith ? `Reading ${plural(b.pages.length, "page")}, ${busyWith.toLocaleString()} to go` : `Read ${(b.pages.length - failed).toLocaleString()} of ${plural(b.pages.length, "page")}`),
+    b.text && h("button", { title: "Reads the text again without splitting it", onclick: () => attempt(async () => {
+      const r = await api("/api/import", "POST", { text: b.text, kind: b.kind, one: true }, "Finding the titles in your library…"); S.batch = null; S.imported = toReview(r, b.text, { kind: b.kind }); showImport();
+    }) }, "It's one list"), h("button", { onclick: () => { S.batch = null; showImport(); } }, "Start over")),
+  h("div", { className: "bar source" }, h("label", { className: "soft", htmlFor: "batch-folder" }, "Keep them in the folder"), Object.assign(folderInput(b.folder, (v) => { b.folder = v; }), { id: "batch-folder" }), folderNames(), settle), batchRows.el, h("div", { className: "bar picked" }, note, one, each));
   batchRows.set(b.pages, at); sync();
 }
 /** Several lists as one, each title once. Every list is still kept as its own source. */
@@ -99,12 +117,13 @@ function together(parts) {
   return { parts, rows, left: [], show: "all", name: "", from: "", link: "" };
 }
 /** Keeps a list as it was published, with what you decided about each title. */
+const share = (im) => { for (const r of im.rows) for (const x of r.same) Object.assign(x, { status: r.status, key: r.key, keys: r.keys, use: r.use, refused: r.refused, said: r.said }); };
 async function keepSource(im, list, name) {
   if (im.parts) {
-    for (const r of im.rows) for (const x of r.same) Object.assign(x, { status: r.status, key: r.key, use: r.use, refused: r.refused });
+    share(im);
     for (const part of im.parts) await keepSource(part, list, name);
     return {};
   }
-  return api("/api/charts", "POST", { name: im.from?.trim() || name || hostOf(im.link || "") || "Imported list", link: im.link, ranked: im.ranked, source: im.source, list: list && { kind: list.kind, key: list.key },
+  return api("/api/charts", "POST", { name: im.from?.trim() || name || hostOf(im.link || "") || "Imported list", link: im.link, ranked: im.ranked, folder: im.folder, whole: im.whole, source: im.source, list: list && { kind: list.kind, key: list.key },
     rows: im.rows.map((r) => ({ title: r.title, year: r.year, imdb: r.imdb, tmdb: r.tmdb, kind: r.kind, original: r.original, rank: r.rank, got: r.status === "owned" || (r.status === "check" && r.use) ? r.key : null, no: r.refused || [] })) });
 }

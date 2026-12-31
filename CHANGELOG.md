@@ -1,5 +1,13 @@
 # Changes
 
+## 1.9.0
+
+- **Many lists in one document:** paste the pages of many people's top 10s one after another, and Shelfgap makes a list of each, with its own name. A title that could be more than one movie is asked about once for all of them.
+- **Kept lists**, which was called Sources: every list you import stays in Shelfgap, and you can sort them into folders. Tick the ones you want and make playlists of them in Plex, with something like "Critics: " in front of each name. Take them out of Plex again whenever you like.
+- **Combined ranking** can be made from one folder.
+- Titles are found better on pages that put the name of the director between the number and the title.
+- Very long texts can be pasted without freezing the browser.
+
 ## 1.8.0
 
 - **Rename files** that Plex can get wrong, under **Settings**, then **File names**. You see every new name first, choose up to 25 titles at a time, and can put each batch back. Subtitles and pictures go along, and playlists and collections stay as they are.
