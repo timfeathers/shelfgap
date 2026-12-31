@@ -1,4 +1,5 @@
 """Everything that talks to Plex. Only Plex's HTTP API is used, never its database."""
+import base64
 import json
 import random
 import threading
@@ -132,7 +133,7 @@ class Plex:
 
     # --- plumbing ---------------------------------------------------------
 
-    def call(self, path, method="get", **params):
+    def call(self, path, method="get", /, **params):
         if params:
             path += joinArgs(params)
         try:
@@ -224,6 +225,106 @@ class Plex:
     def name_episode(self, section, key, title, lock=True):
         """Gives an episode a name. A locked name stays when Plex refreshes the details."""
         self.call(f"/library/sections/{int(section)}/all", "put", **{"type": TYPES["episode"], "id": int(key), "title.value": title, "title.locked": int(lock)})
+
+    # --- files that get another name --------------------------------------
+
+    def scan(self, section, folder):
+        """Have Plex look at one folder of a library."""
+        self.call(f"/library/sections/{int(section)}/refresh", path=folder)
+
+    def busy(self):
+        """Is Plex reading a library or its details right now?"""
+        return any(d.get("refreshing") == "1" for d in self.call("/library/sections")) \
+            or any((a.get("type") or "").startswith("library.update") for a in self.call("/activities"))
+
+    def playing(self):
+        """The files that someone is watching."""
+        return {p.get("file") for v in self.call("/status/sessions") for p in v.iter("Part") if p.get("file")} | \
+            {int(v.get(k)) for v in self.call("/status/sessions") for k in ("ratingKey", "grandparentRatingKey") if (v.get(k) or "").isdigit()}
+
+    def at(self, section, kind, path):
+        """What Plex has for a file: {entry, item} or None."""
+        for el in self.call(f"/library/sections/{int(section)}/all", type=TYPES["movie" if kind == "movie" else "episode"], file=path):
+            if any(p.get("file") == path for p in el.iter("Part")):
+                key = int(el.get("ratingKey"))
+                return {"entry": key, "item": key if kind == "movie" else _int(el.get("grandparentRatingKey"))}
+        return None
+
+    def files_of(self, kind, key):
+        """The paths Plex has now for a movie or show."""
+        path = f"/library/metadata/{int(key)}" + ("" if kind == "movie" else "/allLeaves")
+        return {p.get("file") for el in self.pages(path) for p in el.iter("Part") if p.get("file")}
+
+    def guid(self, key):
+        data = self.call(f"/library/metadata/{int(key)}")
+        return data[0].get("guid") or "", data[0].get("title") or ""
+
+    def match(self, key, guid, title):
+        self.call(f"/library/metadata/{int(key)}/match", "put", guid=guid, name=title)
+
+    WORDS = ("title", "titleSort", "originalTitle", "summary", "tagline", "studio", "contentRating", "originallyAvailableAt")
+    TAGS = {"genre": "Genre", "label": "Label", "country": "Country"}
+    PICTURES = {"thumb": "posters", "art": "arts"}
+
+    def keep(self, key, deep=True):
+        """What was set by hand on a show, and on its seasons."""
+        el = self.call(f"/library/metadata/{int(key)}", includePreferences=1)[0]
+        locked = {f.get("name") for f in el.findall("Field") if f.get("locked") == "1"}
+        out = {"type": el.get("type"), "section": _int(el.get("librarySectionID")), "guid": el.get("guid") or "", "title": el.get("title") or "", "added": el.get("addedAt"),
+               "added_locked": "addedAt" in locked, "stars": el.get("userRating"), "words": {f: el.get(f) or "" for f in self.WORDS if f in locked},
+               "tags": {f: [t.get("tag") for t in el.findall(name)] for f, name in self.TAGS.items() if f in locked or f == "label" and el.find(name) is not None},
+               "prefs": {s.get("id"): s.get("value") for s in el.iter("Setting") if s.get("value") != s.get("default")}, "pictures": {}, "lists": [], "seasons": {}}
+        for f in self.PICTURES:
+            if f in locked and el.get(f):
+                r = self.server._session.get(self.server.url(el.get(f)), headers=self.server._headers(), timeout=30)
+                if r.ok:
+                    out["pictures"][f] = base64.b64encode(r.content).decode()
+        if deep:
+            names = {c.get("tag") for c in el.findall("Collection")}
+            if names:
+                for c in self.pages(f"/library/sections/{out['section']}/collections"):
+                    if c.get("title") in names and c.get("smart") != "1":
+                        rows = [r["key"] for r in self.rows("collection", c.get("ratingKey"))]
+                        if int(key) in rows:
+                            out["lists"].append({"key": int(c.get("ratingKey")), "rows": rows, "was": int(key), "sorted": c.get("collectionSort") == "2"})
+            for s in self.pages(f"/library/metadata/{int(key)}/children") if out["type"] == "show" else ():
+                out["seasons"][s.get("index")] = self.keep(s.get("ratingKey"), False)
+        return out
+
+    def bring_back(self, key, kept, deep=True):
+        """Put that on the new entry of the same show."""
+        if kept["type"] == "movie":  # Plex takes the rest along by itself
+            kept = {**kept, "words": {}, "tags": {}, "added": None, "stars": None, "prefs": {}, "pictures": {}, "seasons": {}}
+        args = {"type": TYPES[kept["type"]], "id": int(key)}
+        for f, value in kept["words"].items():
+            args.update({f"{f}.value": value, f"{f}.locked": 1})
+        for f, tags in kept["tags"].items():
+            args.update({f"{f}[{n}].tag.tag": t for n, t in enumerate(tags)})
+            args[f"{f}.locked"] = 1
+        if deep and kept["added"]:
+            args.update({"addedAt.value": kept["added"], "addedAt.locked": int(kept["added_locked"])})
+        if len(args) > 2:
+            self.call(f"/library/sections/{kept['section']}/all", "put", **args)
+        if kept["stars"]:
+            self.call("/:/rate", "put", key=int(key), identifier="com.plexapp.plugins.library", rating=kept["stars"])
+        if kept["prefs"]:
+            self.call(f"/library/metadata/{int(key)}/prefs", "put", **kept["prefs"])
+        for f, picture in kept["pictures"].items():
+            r = self.server._session.post(self.server.url(f"/library/metadata/{int(key)}/{self.PICTURES[f]}"), headers=self.server._headers(), data=base64.b64decode(picture), timeout=60)
+            if not r.ok:
+                raise PlexError("Plex refused a picture.")
+        if deep:
+            for c in kept["lists"]:
+                now = {r["key"] for r in self.rows("collection", c["key"])}
+                if int(key) not in now:
+                    self.add("collection", c["key"], [int(key)])
+                    if c["sorted"]:
+                        want = [int(key) if k not in now else k for k in c["rows"] if k in now or k == c["was"]]
+                        self.arrange("collection", c["key"], [r["key"] for r in self.rows("collection", c["key"])], want)
+            for s in self.pages(f"/library/metadata/{int(key)}/children") if kept["seasons"] else ():
+                old = kept["seasons"].get(s.get("index"))
+                if old and any(old[k] for k in ("words", "tags", "prefs", "pictures", "stars")):
+                    self.bring_back(s.get("ratingKey"), old, False)
 
     def folders(self):
         """Where each library lives, as [(title, [folders])]."""

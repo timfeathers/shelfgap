@@ -6,3 +6,6 @@ services:
   health:
     image: shelfgap:local
     pull_policy: never
+  rename:
+    image: shelfgap:local
+    pull_policy: never

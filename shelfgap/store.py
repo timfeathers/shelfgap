@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS sources (kind TEXT, key INTEGER, tmdb INTEGER, at INT
 CREATE TABLE IF NOT EXISTS charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS chart_use (kind TEXT, key INTEGER, chart INTEGER, PRIMARY KEY (kind, key, chart));
 CREATE TABLE IF NOT EXISTS offers (mark TEXT, country TEXT, at INTEGER, data TEXT, PRIMARY KEY (mark, country));
+CREATE TABLE IF NOT EXISTS renames (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, state TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS fine (key INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS ignored (key INTEGER PRIMARY KEY);
 """
@@ -337,6 +338,44 @@ class Store:
     def drop_offers(self, before):
         with self.db() as db:
             db.execute("DELETE FROM offers WHERE at<?", (before,))
+
+    # --- files that got another name ---
+
+    def rename_add(self, at, data):
+        with self.db() as db:
+            return db.execute("INSERT INTO renames (at,state,data) VALUES (?,'running',?)", (at, json.dumps(data))).lastrowid
+
+    def rename_put(self, number, state, data):
+        with self.db() as db:
+            db.execute("UPDATE renames SET state=?, data=? WHERE id=?", (state, json.dumps(data), number))
+
+    def renames(self):
+        with self.db() as db:
+            return [{**dict(r), "data": json.loads(r["data"])} for r in db.execute("SELECT * FROM renames ORDER BY id DESC")]
+
+    def moved(self, files, items, entries):
+        """Follow a rename. files is [(old path, new path)], items and entries are {old key: new key} in Plex."""
+        with self.db() as db:
+            db.executemany("UPDATE files SET path=? WHERE path=?", [(new, old) for old, new in files])
+            changed = [(new, old) for old, new in entries.items() if new != old]
+            db.executemany("UPDATE files SET entry=? WHERE entry=?", changed)
+            for table in ("episodes", "named"):
+                db.executemany(f"UPDATE OR REPLACE {table} SET key=? WHERE key=?", changed)
+            changed = [(new, old) for old, new in items.items() if new != old]
+            db.executemany("UPDATE files SET item=? WHERE item=?", changed)
+            for table, column in (("items", "key"), ("guides", "key"), ("fine", "key"), ("ignored", "key"), ("owned", "show"), ("episodes", "show")):
+                db.executemany(f"UPDATE OR REPLACE {table} SET {column}=? WHERE {column}=?", changed)
+            new = {**items, **entries}
+            for table, ids, column in (("saved", "kind,key", "got"), ("charts", "id", "key")):
+                for r in db.execute(f"SELECT {ids},data FROM {table}").fetchall():
+                    rows, hit = json.loads(r["data"]), False
+                    for x in rows:
+                        if new.get(x.get(column), x.get(column)) != x.get(column):
+                            x[column], hit = new[x[column]], True
+                    if hit:
+                        names = ids.split(",")
+                        db.execute(f"UPDATE {table} SET data=? WHERE {' AND '.join(n + '=?' for n in names)}", (json.dumps(rows), *(r[n] for n in names)))
+        self.set("renamed", time.time())
 
     def fine(self):
         with self.db() as db:

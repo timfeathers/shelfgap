@@ -13,7 +13,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from . import episodes as eps
 from . import drives as disks
 from . import __version__
-from . import charts, cleanup, importer, listing, mistakes, naming, offers, people, records, saved, surprise, titles, toplist, wanted, webpage
+from . import charts, cleanup, importer, listing, mistakes, moving, naming, offers, people, records, saved, surprise, titles, toplist, wanted, webpage
 from .auth import Auth
 from .filters import Filters
 from .plex import PinSignIn, Plex, PlexError, SignInNeeded
@@ -50,12 +50,16 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 state["plex"] = Plex(url, env_token or store.get("token"), client_id)
             return state["plex"]
 
+    mover = moving.Mover(store, plex, app.logger.exception)
+    app.mover = mover
+
     # --- keeping the local copy fresh -------------------------------------
 
     def sync():
         if not sync_lock.acquire(blocking=False):
             return
         state.update(running=True, read=0, error=None)
+        mover.wait()  # what Plex says is half old while files get other names
         try:
             sections, items, files = plex().read_library(lambda n: state.update(read=n))
             store.replace_library(sections, items)
@@ -110,6 +114,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if not guide_lock.acquire(blocking=False):
             return
         guide_state.update(running=True, done=0, total=0, error=None)
+        mover.wait()
         try:
             owned, files = plex().read_episodes()
             store.replace_owned(owned)
@@ -413,7 +418,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     @app.get("/api/library")
     def library():
-        tag = store.get("synced", "0")
+        tag = f'{store.get("synced", "0")}-{store.get("renamed", "0")}'
         if tag in request.if_none_match:
             return Response(status=304, headers={"ETag": f'"{tag}"'})
         raw = gzip.compress(json.dumps(store.library(), separators=(",", ":")).encode(), 5)
@@ -434,7 +439,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     def filters():
         # Answers are kept until the library is read again, or for ten minutes if they can change in between.
-        stamp = (id(plex()), store.get("synced"))
+        stamp = (id(plex()), store.get("synced"), store.get("renamed"))
         with filters_lock:
             if asked["stamp"] != stamp:
                 asked.update(filters=Filters(plex()), stamp=stamp)
@@ -572,13 +577,68 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         """The report on file names. It is kept until something is read again, because a large library takes a few seconds."""
         with names_lock:
             fine = store.fine()
-            stamp = (store.get("files_read"), store.get("episode_files_read"), store.get("guide_checked"), len(store.named()), tuple(sorted(fine)))
+            stamp = (store.get("files_read"), store.get("episode_files_read"), store.get("guide_checked"), len(store.named()), store.get("renamed"), tuple(sorted(fine)))
             if names_state["stamp"] != stamp:
                 roots = [f for _, folders in plex().folders() for f in folders if f]
                 guides = {k: {(e[0], e[1]): e[2] for e in json.loads(g["episodes"] or "[]")} for k, g in store.guides(True).items()}
                 rows = naming.report(store.for_matching(), store.files(), store.episodes(), roots, fine, guides)
                 names_state.update(stamp=stamp, rows={r["key"]: r for r in rows}, roots=roots)
             return names_state
+
+    def steps_for(keys):
+        """[{key, title, steps, files, left, error}]: what renaming these would do."""
+        rows, files, items, out = name_report()["rows"], store.files(), {i["key"]: i for i in store.for_matching()}, []
+        library, by = sorted({f["path"] for f in files}), {k: [] for k in keys}
+        for f in files:
+            if f["item"] in by:
+                by[f["item"]].append(f["path"])
+        for k in keys:
+            if k not in items or k not in rows:
+                continue
+            i, r = items[k], rows[k]
+            t = {"key": k, "type": i["type"], "section": i["section"], "title": naming.titled(i["title"], i["year"]), "steps": [], "files": [], "left": [], "error": ""}
+            mine = {p: None for p in by[k]} | {x["path"]: x["want"] for x in r["rows"]} | {p: p for p in r.get("fine", ())}
+            try:
+                t.update(moving.plan(r["rows"], mine, library, names_state["roots"]))
+            except moving.Problem as e:
+                t["error"] = str(e)
+            out.append(t)
+        return out
+
+    @app.get("/api/rename")
+    def show_renames():
+        return jsonify(now=mover.now, batches=[{"id": b["id"], "at": b["at"], "state": b["state"], "titles": [
+            {**{k: t[k] for k in ("title", "state", "error")}, "key": t["now"], "files": len(t["files"])} for t in b["data"]["titles"]]} for b in store.renames()[:200]])
+
+    @app.post("/api/rename/plan")
+    def plan_renames():
+        keys = ints(body().get("keys", []))[:moving.MOST]
+        return jsonify(titles=[{**{k: t[k] for k in ("key", "title", "error")}, "left": [shorter(p) for p in t["left"]],
+                                "files": [[shorter(a), shorter(b)] for a, b in t["files"]]} for t in steps_for(keys)])
+
+    @app.post("/api/rename")
+    def rename():
+        keys = ints(body().get("keys", []))
+        if not 0 < len(keys) <= moving.MOST:
+            raise ValueError(f"Choose up to {moving.MOST} titles at a time.")
+        if state["running"] or guide_state["running"]:
+            raise ValueError("Shelfgap is reading your library. Try again when that is done.")
+        if moving.ready(name_report()["roots"])[0] != "on":
+            raise ValueError("Renaming is turned off.")
+        todo = [t for t in steps_for(keys) if not t["error"]]
+        if not todo:
+            raise ValueError("None of these can be renamed.")
+        mover.start(mover.rename, todo)
+        return jsonify(ok=True)
+
+    @app.post("/api/rename/<int:number>/<what>")
+    def settle_renames(number, what):
+        if what not in ("undo", "finish"):
+            raise ValueError("Unknown request")
+        if state["running"] or guide_state["running"]:
+            raise ValueError("Shelfgap is reading your library. Try again when that is done.")
+        mover.start(mover.undo if what == "undo" else mover.finish, number)
+        return jsonify(ok=True)
 
     def shorter(path):
         """A path without the folder of its library, which is the same for all."""
@@ -590,9 +650,10 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if not store.get("files_read") or not store.get("episode_names_read"):
             return jsonify(reading=True, titles=[], episodes=[], named=[])
         rows = name_report()["rows"].values()
+        renaming = moving.ready(names_state["roots"])[0]
         guides = {k: json.loads(g["episodes"] or "[]") for k, g in store.guides(True).items()}
-        return jsonify(reading=False, named=len(store.named()), guide=bool(store.get("guide_checked")),
-                       titles=[{**{k: v for k, v in r.items() if k != "rows"}, "now": shorter(r["rows"][0]["path"]) if r["rows"] else "", "want": shorter(r["rows"][0]["want"]) if r["rows"] else ""} for r in rows],
+        return jsonify(reading=False, named=len(store.named()), guide=bool(store.get("guide_checked")), renaming=renaming, most=moving.MOST, renames=len(store.renames()),
+                       titles=[{**{k: v for k, v in r.items() if k not in ("rows", "fine")}, "now": shorter(r["rows"][0]["path"]) if r["rows"] else "", "want": shorter(r["rows"][0]["want"]) if r["rows"] else "", "can": len(moving.rows_to_move(r["rows"]))} for r in rows],
                        episodes=naming.nameless(store.shows(), store.episodes(), guides))
 
     @app.get("/api/naming/<int:key>")

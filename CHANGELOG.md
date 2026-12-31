@@ -1,5 +1,10 @@
 # Changes
 
+## 1.8.0
+
+- **Rename files** that Plex can get wrong, under **Settings**, then **File names**. You see every new name first, choose up to 25 titles at a time, and can put each batch back. Subtitles and pictures go along, and playlists and collections stay as they are.
+- Renaming is off until you turn it on, because Shelfgap can only read your drives. It needs an add-on: put `rename` in `COMPOSE_PROFILES` in `.env`, then run `docker compose up -d`. The add-on can't delete or overwrite a file.
+
 ## 1.7.0
 
 - **File names**, under **Settings**: which files and folders don't follow Plex's naming guide, with the name by the guide beside each. What can lead Plex wrong is kept apart from what is only style. Shelfgap never renames a file.

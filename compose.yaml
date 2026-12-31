@@ -17,7 +17,8 @@ services:
     volumes:
       - shelfgap-data:/data
       - shelfgap-health:/health:ro
-      # Lets Shelfgap see how full your drives are. Read-only: it can't change a file there.
+      - shelfgap-rename:/rename:ro
+      # Lets Shelfgap see how full your drives are. Read-only: the app can't change a file there.
       - type: bind
         source: ${DRIVES:-/mnt}
         target: /drives${DRIVES:-/mnt}
@@ -47,8 +48,35 @@ services:
       - /dev:/dev
       - shelfgap-health:/health
 
+  # Optional: gives files and folders another name when you ask for it. COMPOSE_PROFILES=rename turns it on.
+  # Only this container can change your drives. It can rename, but not delete or overwrite, and it has no network.
+  rename:
+    profiles: [rename]
+    image: ghcr.io/timfeathers/shelfgap:${VERSION:-latest}
+    container_name: shelfgap-rename
+    restart: unless-stopped
+    command: ["python", "-I", "/app/shelfgap/renamer.py", "/rename"]
+    init: true
+    user: "0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, FOWNER, CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    volumes:
+      - shelfgap-rename:/rename
+      - type: bind
+        source: ${DRIVES:-/mnt}
+        target: /drives${DRIVES:-/mnt}
+        bind:
+          propagation: ${DRIVES_PROPAGATION:-rslave}
+
 volumes:
   shelfgap-data:
     name: shelfgap-data
   shelfgap-health:
     name: shelfgap-health
+  shelfgap-rename:
+    name: shelfgap-rename

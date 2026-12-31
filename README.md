@@ -91,7 +91,24 @@ a year isn't checked. Shelfgap changes nothing here: open the title in Plex to f
 **File names**, under **Settings**, compares your files and folders with
 [Plex's naming guide](https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/) and shows the name by the
 guide beside each. **Worth fixing** is what can lead Plex wrong, such as a missing year or S01E01. **Only style** is what Plex
-reads fine. Shelfgap only shows this. It never renames a file.
+reads fine.
+
+### Renaming
+
+Shelfgap can only read your drives, so at first it only shows this. To let it rename, turn on an optional add-on in a second
+container: put `COMPOSE_PROFILES=rename` in `.env` (or `health,rename` for both add-ons) and run `docker compose up -d`. The
+add-on can rename files and folders, make folders, and remove empty ones. It can't delete or overwrite a file, and it has no
+network access. The app itself still only reads.
+
+Then tick titles under **Worth fixing**, up to 25 at a time, and press **Preview**. It lists every file with its new name, and
+nothing changes until you confirm. Subtitles and pictures go along. Plex then reads the new names, and Shelfgap puts back what
+Plex forgets about a show whose folder changed, such as its collections, poster and settings. **Put back**, under **Renamed**,
+gives a batch its old names again.
+
+Start with one or two titles. Shelfgap leaves a file alone if its number differs from what Plex shows, because it can't know
+which of the two is right. Other programs that use the files, such as a torrent program, won't find them under the new names.
+
+To turn it off, run `docker compose rm -sf rename` and take `rename` out of `.env`.
 
 **Episodes without a name** fills in names in Plex, for episodes that it only calls "Episode 5". The names come from the
 episode guide, so the missing episodes check has to have run once. Nothing changes until you choose the shows and press the
@@ -197,7 +214,7 @@ them crash. Shelfgap then shows the file system errors that Linux has seen.
 - Smart lists can be renamed or deleted, but Plex picks their titles. Deleting one can't be undone.
 - A restored list gets its titles, order, name and description back, but not a custom poster.
 - The Plex sign-in, the password (as a hash) and your saved lists are in the `shelfgap-data` Docker volume.
-- To uninstall: `docker compose --profile health down`, and add `-v` to delete the saved data too.
+- To uninstall: `docker compose --profile health --profile rename down`, and add `-v` to delete the saved data too.
 
 ## What Shelfgap sends out
 

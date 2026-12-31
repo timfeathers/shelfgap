@@ -340,3 +340,5 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; }
 .box { display: flex; align-items: center; flex: 0 1 270px; min-width: 0; }
 .box input { flex: 1; min-width: 0; }
 .bar .series { max-height: 124px; overflow: auto; padding: 2px; margin: -2px; }
+dialog pre { margin: 0; padding: 8px 10px; background: var(--tint); border-radius: 6px; overflow-x: auto; user-select: all; }
+dialog .choices h3 { margin: 12px 0 4px; font-size: 15px; }

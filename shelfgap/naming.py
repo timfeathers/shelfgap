@@ -1,4 +1,4 @@
-"""How files and folders are named, next to how Plex's naming guide has it. This only reports: Shelfgap never renames a file.
+"""How files and folders are named, next to how Plex's naming guide has it. This only reports. moving.py does the renaming.
 
 The guide: https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/
     Show (2005)/Season 01/Show (2005) - S01E01 - Title.mkv    Movie (1995)/Movie (1995).mkv
@@ -215,7 +215,7 @@ def report(items, files, episodes, roots, fine=(), guides=None):
         if off:
             state = "worth" if any(r["level"] == "worth" for r in off) else "style"
             whys = Counter(w for r in off if r["level"] == state for w in r["why"])
-            out.append({"key": i["key"], "state": state, "why": [w for w, _ in whys.most_common(3)], "files": len(rows), "off": len(off), "rows": off})
+            out.append({"key": i["key"], "state": state, "why": [w for w, _ in whys.most_common(3)], "files": len(rows), "off": len(off), "rows": off, "fine": [r["path"] for r in rows if not r["level"]]})
     return out
 
 

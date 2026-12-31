@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends smartmontools &
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY shelfgap shelfgap
-RUN useradd --uid 10001 shelfgap && mkdir /data /health && chown shelfgap /data
+RUN useradd --uid 10001 shelfgap && mkdir /data /health /rename && chown shelfgap /data
 USER shelfgap
 ENV DATA_DIR=/data PYTHONUNBUFFERED=1
 VOLUME /data
