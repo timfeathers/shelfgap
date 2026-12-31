@@ -107,12 +107,10 @@ in its data volume.
 Under **What is on it?** you can say that a list has TV shows, movies, or both. It then only looks among those, unless the list
 itself says what a title is.
 
-**Episodes of different series** is for lists such as "the best science fiction episodes ever", where the name of the series
-stands next to each episode.
-
-**Episodes of one series** is for lists such as "the 25 best episodes". Shelfgap finds the series if the list names it, or you
-choose it. It goes by season and episode number and by title, asks when the two don't agree, and makes a playlist: best
-first, in the list's order, or in season order. The titles of episodes you don't have come from the episode guide, once the
+**Episodes** is for lists such as "the 25 best episodes". Choose the series, or add several, and Shelfgap looks for the
+episodes in all of them. It asks when a title fits more than one, unless the list says which it is. If you leave the box
+empty, the list itself has to name its series. Shelfgap goes by title and by season and episode number, asks when the two
+don't agree, and makes a playlist: best first, in the list's order, or in season order. The titles of episodes you don't have come from the episode guide, once the
 missing episodes check has run.
 
 You can paste many addresses, one on each line. Shelfgap reads each page and shows a result for it. Then you put them all

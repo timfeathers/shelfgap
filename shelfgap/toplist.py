@@ -10,7 +10,7 @@ from . import listing
 from .importer import TAIL, fold, key, loose
 
 SEP = r"[\s,.:;|/–—-]*"
-CODE = re.compile(rf"\b(?:s|seasons?|series)\s*(\d{{1,2}}){SEP}(?:ep?|eps|episodes?)\.?\s*#?(\d{{1,3}})\b|\b(\d{{1,2}})x(\d{{1,3}})\b", re.I)
+CODE = re.compile(rf"\b(?:s|seasons?|series)\s*(\d{{1,2}}){SEP}(?:ep?|eps|episodes?)\.?\s*#?(\d{{1,3}})\b|\b(\d{{1,2}})[x×](\d{{1,3}})\b", re.I)
 TURNED = re.compile(r"\b(?:ep?|episode)\.?\s*#?(\d{1,3})\s*(?:,|of|from|in|\(|-|–|—)?\s*(?:s|season|series)\s*(\d{1,2})\b", re.I)
 ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5", "one": "1", "two": "2", "three": "3", "four": "4"}
 PART = re.compile(r"^(.+?)\s(?:part\s)?(\d|i{1,3}|iv|v|one|two|three|four)$")
@@ -79,6 +79,28 @@ class Series:
         close = difflib.get_close_matches(full, self.titles, 3, 0.82) if len(full) > 4 else []
         return [[s] for c in close for s in self.titles[c]]
 
+    def coded(self, code):
+        """The episodes a season and episode number can stand for."""
+        return [code]
+
+
+class Several(Series):
+    """Some series together: {key: Series}. Its episodes are (key, season, number)."""
+    def __init__(self, series):
+        self.each = series
+        self.at = {(k, *spot): e for k, s in series.items() for spot, e in s.at.items()}
+        self.label = {(k, *spot): t for k, s in series.items() for spot, t in s.label.items()}
+        self.titles = {}
+        for k, s in series.items():
+            for title, spots in s.titles.items():
+                self.titles.setdefault(title, []).extend((k, *spot) for spot in spots)
+
+    def find(self, title):
+        return [[(k, *spot) for spot in pick] for k, s in self.each.items() for pick in s.find(title)]
+
+    def coded(self, code):
+        return [(k, *code) for k in self.each if (k, *code) in self.label]
+
 
 def alike(a, b):
     a, b = name(a)[0], name(b)[0]
@@ -134,16 +156,27 @@ def _lines(text):
     return lines
 
 
-def read(text, series, titles=()):
+def _is(pick, code):
+    return any(spot[-2:] == code for spot in pick)
+
+
+def _near(pick, code):
+    """Whether a site only counts a little differently, for example because of a pilot that was never shown."""
+    return any(s[-2] == code[0] and abs(s[-1] - code[1]) <= 2 for s in pick)
+
+
+def read(text, series, titles=(), names=None, others=None):
     """Returns (rows, lines left out). titles are the names of the series itself.
+
+    For Several series, names finds the names of those in a line, and others those of the rest of the library.
 
     A row is {title, rank, line, status, picks: [[(season, number), ...], ...]}, with status owned, check or missing."""
     show = {k for t in titles for k in (key(t), key(TAIL.sub("", t)))}
     lines = _lines(text)
-    ranks, rows, now = _ranks(lines), [], None
+    ranks, rows, now, heads = _ranks(lines), [], None, []
 
     def add(i, **more):
-        row = {"title": "", "rank": None, "line": i, "code": None, "found": [], "guess": "", **more}
+        row = {"title": "", "rank": None, "line": i, "code": None, "found": [], "guess": "", "named": set(), "other": False, **more}
         rows.append(row)
         return row
     order = {i: n for n, i in enumerate(lines)}
@@ -160,17 +193,29 @@ def read(text, series, titles=()):
         if words > LONGEST and rank is None:
             continue
         options = _readings(body, show) if words <= LONGEST else [listing._tidy(q) for q in listing.QUOTED.findall(body)] + _readings(" ".join(body.split()[:LONGEST]), show)
+        named = names.mentions(body)[:3] if names and words <= LONGEST + 6 else []
+        for _, rest in named:
+            options += [t for t in _readings(rest, show) if t not in options]
         title, found = next(((t, f) for t in options if (f := series.find(t))), ("", []))
-        if code and len(found) > 1 and any(code in f for f in found):  # two episodes with the same title
-            found = [f for f in found if code in f]
+        named = {s["key"] for group, rest in named for s in group if not found or key(title) in key(rest)}
+        if code and len(found) > 1 and any(_is(f, code) for f in found):  # two episodes with the same title
+            found = [f for f in found if _is(f, code)]
         if not found and not code:
+            if named:
+                heads.append((order[i], named))
+                if now and now["rank"] is not None and not now["named"] and order[i] - order[now["line"]] <= NEAR:
+                    now["named"] = named
+                if len(body.split()) <= 6:
+                    used.add(i)
+                    if not [t for t in options if key(TAIL.sub("", t)) not in show]:
+                        continue
             if now and now["rank"] is not None and not now["title"] and not now["found"] and order[i] - order[now["line"]] <= 2 and listing.Text._kind({"text": body, "body": body, "often": False}) not in ("fact", "label", "prose", "year"):
                 now["guess"] = now["guess"] or _guess(options)
             continue
         close = now is not None and order[i] - order[now["line"]] <= NEAR
         joins = close and rank is None and not (found and now["found"]) and not (code and now["code"])
-        if joins and code and now["found"] and not found and not any(code in f for f in now["found"]) and options and series.at.get(code) and now["rank"] is None \
-                and code in series.label and alike(series.label[code], options[0]):
+        if joins and code and now["found"] and not found and not any(_is(f, code) for f in now["found"]) and options and now["rank"] is None \
+                and any(series.at.get(s) and alike(series.label.get(s, ""), options[0]) for s in series.coded(code)):
             joins = False  # a line about the next one
         if joins:
             now["line"] = now["line"] if now["rank"] is not None else i
@@ -180,13 +225,18 @@ def read(text, series, titles=()):
             now = add(i)
         used.add(i)
         now["code"] = now["code"] or code
+        now["named"] = now["named"] or named
+        if others and not named and not now["named"]:
+            now["other"] = now["other"] or any(key(title) in key(rest) if found else _code(rest)[0] == code for _, rest in others.mentions(body)[:3])
         if found:
             now["found"], now["title"] = found, title
         elif not now["found"]:
             now["guess"] = now["guess"] or _guess(options)
+    if names:
+        _under(rows, heads, order)
     out, seen = [], {}
     for r in rows:
-        r = _settle(r, series)
+        r = _settle_among(r, series) if names else _settle(r, series)
         if r is None:
             continue
         mark = tuple(r["picks"][0]) if r["status"] != "check" and r["picks"] else (fold(r["title"]), r["line"])
@@ -205,7 +255,7 @@ def _settle(r, series):
     if found:
         if code and not any(code in f for f in found):
             # The site counts differently, or it's another episode. The title says more than the number.
-            mine = code in series.at and not series._fits(title, code)
+            mine = code in series.at and not series._fits(title, code) and not (len(found) == 1 and _near(found[0], code))
             picks, sure = found, len(found) == 1 and not mine
             if mine:
                 picks = [*found, [code]]
@@ -224,6 +274,59 @@ def _settle(r, series):
     if not have:
         return {**base, "title": title or series.label.get(picks[0][0], "") if picks else title, "status": "missing", "picks": picks if sure else []}
     return {**base, "title": title, "status": "owned" if sure or len(have) == 1 == len(picks) and found else "check", "picks": have}
+
+
+def _under(rows, heads, order):
+    """Give each row the show whose name stands on a line of its own above it, or below it. The list does it one way."""
+    if not heads or not rows or rows[0]["rank"] is not None:
+        return
+    ways = []
+    for step in (-1, 1):
+        near = [next((names for at, names in heads[::step] if (at - order[r["line"]]) * step > 0), set()) for r in rows]
+        sure = [(r, n) for r, n in zip(rows, near) if len(r["found"]) == 1 and n]
+        ways.append((sum(1 if r["found"][0][0][0] in n else -1 for r, n in sure), near))
+    first = 0 if heads[0][0] < order[rows[0]["line"]] else 1
+    near = max((ways[first], ways[1 - first]), key=lambda w: w[0])
+    for r, names in zip(rows, near[1]):
+        if not r["named"] and near[0] >= 0:
+            r["near"] = names
+
+
+def _settle_among(r, series):
+    """The same as _settle, when the episode can be of one of Several series."""
+    code, title = r["code"], r["title"] or r["guess"]
+    named, near = r["named"], r.get("near", set())
+    mine = lambda picks, keys: [p for p in picks if p[0][0] in keys]  # noqa: E731
+    base = {"rank": r["rank"], "line": r["line"], "by": "title" if r["found"] else "number" if code else ""}
+    if r["found"]:
+        picks = r["found"]
+        picks = [p for p in picks if _is(p, code)] or picks
+        picks = mine(picks, named) or (picks if named else mine(picks, near)) or picks
+        # The line names another show than the only one that has this title.
+        sure = len(picks) == 1 and not r["other"] and (not named or picks[0][0][0] in named)
+        if sure and code and not _is(picks[0], code):
+            spot = (picks[0][0][0], *code)
+            if spot in series.at and not series._fits(title, spot) and not _near(picks[0], code):
+                picks, sure = [*picks, [spot]], False
+    elif code:
+        picks = [[s] for s in series.coded(code)]
+        picks = mine(picks, named) if named else mine(picks, near) or picks
+        sure = len(picks) == 1 and bool(named or near)
+        if r["guess"]:
+            fit = [p for p in picks if alike(series.label[p[0]], r["guess"])]
+            # A number alone says nothing if the title is of none of these shows.
+            picks, sure = fit or (picks if named else []), len(fit) == 1
+        if sure:
+            title = series.label[picks[0][0]] or title
+    else:
+        if not title:
+            return None
+        picks, sure = series.nearly(title), False
+        picks = mine(picks, named) if named else picks
+    have = [p for p in picks if any(s in series.at for s in p)]
+    if not have:
+        return {**base, "title": title or (series.label[picks[0][0]] if picks else ""), "status": "missing", "picks": picks if sure else []}
+    return {**base, "title": title, "status": "owned" if sure else "check", "picks": have}
 
 
 def named(shows, *texts):
@@ -249,15 +352,45 @@ LINK = re.compile(r"(?:^|[\s(,–—-])(?:from|of|in|on)\s*$", re.I)
 QUALITY = {"owned": 3, "check": 2, "missing": 1}
 
 
+DIGITS = {w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine".split())}
+
+
+def called(shows, library=None):
+    """{key: names}: what lists call these shows. That's often only what stands after the colon, or its first letters.
+
+    With library, this goes for shows that share the part before the colon with another one there. Without, for all."""
+    parts = lambda s: re.split(r":\s+|\s+[–—-]\s+", TAIL.sub("", s["title"] or ""), maxsplit=1)  # noqa: E731
+    family = {}
+    for s in library if library is not None else shows:
+        family.setdefault(key(parts(s)[0]), set()).add(s["key"])
+    out = {}
+    for s in shows:
+        names = [t for t in (TAIL.sub("", s["title"] or ""), TAIL.sub("", s["original"] or "")) if t]
+        base, *rest = parts(s)
+        others = family.get(key(base), set()) - {s["key"]}
+        if not rest and others:  # the first of a family of shows
+            rest = ["The Original Series"]
+            names.append(f"{base}: {rest[0]}")
+        elif library is not None and not others:
+            rest = []
+        for r in rest:
+            words = TOKEN.findall(r)
+            names += [r, *(["".join(DIGITS.get(w.lower(), w[0]) for w in words).upper()] if len(words) > 2 else [])]
+        out[s["key"]] = list(dict.fromkeys(names))
+    return out
+
+
 class Shows:
     """Finds the names of shows in a line of text."""
-    def __init__(self, shows):
-        self.by = {}
+    def __init__(self, shows, library=None):
+        self.by, names = {}, called(shows, library)
         for s in shows:
-            for title in {TAIL.sub("", s["title"] or ""), TAIL.sub("", s["original"] or "")}:
+            for title in names[s["key"]]:
                 words = tuple(fold(t) for t in TOKEN.findall(title))
                 for w in {words, words[1:] if words[:1] == ("the",) else words} - {()}:
-                    self.by.setdefault(w[0], {}).setdefault(w, []).append(s)
+                    same = self.by.setdefault(w[0], {}).setdefault(w, [])
+                    if s not in same:
+                        same.append(s)
 
     def mentions(self, line):
         """[(shows with that name, the line without it)], the clearest first."""
@@ -318,7 +451,7 @@ def mixed(text, shows, load):
     """Like read, for a list of episodes of different shows. load gives the Series of a show.
 
     Each pick holds (show, season, number)."""
-    lines, finder = _lines(text), Shows(shows)
+    lines, finder = _lines(text), Shows(shows, shows)
     ranks, order = _ranks(lines), list(lines)
     short = lambda i: len(lines[i].split()) <= LONGEST  # noqa: E731
     kinds = ("fact", "label", "year")
