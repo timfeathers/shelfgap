@@ -717,16 +717,17 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if data.get("tmdb_key"):
             store.set("tmdb_key", str(data["tmdb_key"]).strip())
         where = importer.link(text)
+        kind = data.get("kind") if data.get("kind") in ("movie", "show") else None
         page = {}
         if where and where[0] == "page":
-            text, name, entries, left, page = importer.page(where[1], items)
+            text, name, entries, left, page = importer.page(where[1], items, kind)
         elif where:
             try:
                 name, entries = importer.tmdb_list(where[1], store.get("tmdb_key"))
             except importer.NeedKey:
                 return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
         else:
-            entries, left = importer.read(text, items, bool(data.get("plain")))
+            entries, left = importer.read(text, items, bool(data.get("plain")), kind)
             name = listing.heading(left, min((e.get("line") or 0 for e in entries), default=0))
         if not entries:
             raise ValueError("Shelfgap found no titles on that page. Some pages only show their list in a browser: open it, copy the list and paste it here." if page

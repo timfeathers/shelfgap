@@ -104,6 +104,9 @@ TMDB list, or choose a CSV file (IMDb and Letterboxd exports both work). Shelfga
 and what's missing before it creates anything. TMDB links need a free TMDB key, which Shelfgap asks for once and keeps
 in its data volume.
 
+Under **What is on it?** you can say that a list has TV shows, movies, or both. It then only looks among those, unless the list
+itself says what a title is.
+
 You can paste many addresses, one on each line. Shelfgap reads each page and shows a result for it. Then you put them all
 in one list, or keep each as a source for the combined ranking. It follows a site's robots.txt and says who it is, so some
 sites, such as IMDb, refuse. Copy and paste the list from those. Pages that only build their list in a browser need

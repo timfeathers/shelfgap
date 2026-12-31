@@ -7,7 +7,8 @@ don't own come along, because they sit in the same kind of place. Everything els
 import re
 from collections import Counter
 
-from .importer import IMDB_ID, SHOW_WORDS, YEAR, _entry, loose
+from .importer import IMDB_ID, SHOW_WORDS, YEAR, _entry, key, names
+from .importer import years as item_years
 
 RANK = r"(?:#|no\.? ?|nr\.? ?)?(\d{1,4})"
 # How a rank can be written in front of a title. The first is a list on its own; the others only count in a sequence.
@@ -21,7 +22,7 @@ END = re.compile(rf"\s*[,|\t·•:–—-]\s*({YEAR})\s*$")
 START = re.compile(rf"^({YEAR})\s*[|\t·•–—-]\s*((?=.*[^\W\d]).*)$")
 # A year with other facts after it. Copied from IMDb's page it can run into the running time: "19942h 22mR".
 YEARLY = re.compile(rf"^[(\[]?({YEAR})(?=$|[^\w'’]|\d{{1,2}}h|\d{{1,3}}m)")
-LABEL = re.compile(r"^(?:director|directed|dir\.|star(?:s|ring)?\b|cast|genres?|runtime|running time|length|duration|year|released?|release date|rating|rated|score|imdb|metascore|tomatometer|"
+LABEL = re.compile(r"^(?:director|directed|dir\.|(?:stars?|starring)(?=\s*(?::|$))|cast|genres?|runtime|running time|length|duration|year|released?|release date|rating|rated|score|imdb|metascore|tomatometer|"
                    r"popcornmeter|audience|critics?|votes?|written|writers?|screenplay|producers?|produced|country|language|studio|distributor|network|synopsis|plot|summary|description|where to|watch|"
                    r"stream|available|box office|budget|gross|awards?|why|review|creators?|created by|seasons?|episodes?|certificate|photo|image|credit|advertisement|read more|see more|more info)\b[^:]{0,24}(?::|$)", re.I)
 RELEASE = re.compile(r"^(?:year|released?|release date|first aired)\b", re.I)
@@ -48,12 +49,12 @@ class Library:
     def __init__(self, items):
         self.years = {}
         for i in items:
-            for name in {loose(i["title"]), loose(i["original"])} - {""}:
-                self.years.setdefault(name, set()).add(i["year"])
+            for name in names(i["title"], i["original"]):
+                self.years.setdefault(name, set()).update(item_years(i) or {None})
 
     def knows(self, title, years=()):
         """2 if a title and one of the years agree, 1 if there is no year to go by, else 0."""
-        mine = self.years.get(loose(title))
+        mine = self.years.get(key(title))
         if not mine:
             return 0
         if not years or None in mine:
@@ -141,9 +142,11 @@ class Text:
             r["kind"] = self._kind(r)
         for n, r in enumerate(self.rows):
             near = _years(r["body"]) or [y for x in self.rows[n + 1:n + 4] if x["kind"] in ("year", "label") for y in _years(x["text"])[:1]]
-            r["hit"] = 0 if r["often"] or r["kind"] in ("rank", "fact", "label") else max(
+            r["hit"] = 0 if r["often"] or r["kind"] in ("rank", "fact") else max(
                 [self.lib.knows(r["body"], near), *(self.lib.knows(t, [y]) for t, y in _dated(r["body"]))])
-            if r["hit"] and r["kind"] == "prose":
+            if r["kind"] == "label" and r["hit"] < 2:
+                r["hit"] = 0
+            if r["hit"] and r["kind"] in ("prose", "label"):
                 r["kind"] = "short"
 
     def _inline(self, line, lines):
@@ -175,7 +178,8 @@ class Text:
             return "year"
         if FACT.match(text):
             return "fact"
-        if LABEL.match(text) or BY.match(text):
+        # "Watch Tower (1999)" is a title, but "Release date (1999)" isn't.
+        if (LABEL.match(text) or BY.match(text)) and (RELEASE.match(text) or not (BRACKET.search(text) and not text[BRACKET.search(text).end():].strip())):
             return "label"
         words = len(text.split())
         if words > WORDS and not (BRACKET.search(text) and len(text[:BRACKET.search(text).start()].split()) <= WORDS) or words >= 6 and re.search(r"[.!?…][”\"’)]?$", text) and not _dated(text):
@@ -253,7 +257,7 @@ class Text:
             hits = sum(value(i, b) for i, b in place.items())
             return weight * 2 * hits / (len(place) + max(everywhere, hits))
         clear = [p for w, p in places if w >= 1 and len(p) >= 2]
-        best = max(places, key=score)
+        best = max((p for p in places if p[1]), key=score, default=(1, {}))
         if everywhere < 3 and clear:  # too little of it is in the library to learn from
             return max(clear, key=len) if len(clear) > 1 and not ranked else clear[0]
         return dict(best[1])
@@ -329,7 +333,7 @@ class Text:
             if rule == "full":
                 full.update({r for r, _, _ in options} - {"full"})
             if not year and level == 2:
-                mine = self.lib.years[loose(title)]
+                mine = self.lib.years[key(title)]
                 year = next((y for y in [*facts, *sorted(said)] if y in mine), None) or (facts or [None])[0]
             return {"title": title, "year": year or (facts or [None])[0], "imdb": imdb and imdb[0], "kind": kind, "sure": True}
         title, year = plain[0]

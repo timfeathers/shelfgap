@@ -17,7 +17,7 @@ async function readRest(im) {
   let pages = 0, added = 0;
   try {
     while (im.next && !seen.has(im.next) && pages < 40) {
-      const url = im.next, r = await api("/api/import", "POST", { text: url }, false);
+      const url = im.next, r = await api("/api/import", "POST", { text: url, kind: im.kind }, false);
       seen.add(url); pages++;
       const have = new Set(im.rows.map(markOf)), last = Math.max(0, ...im.rows.map((x) => x.rank || 0)), fresh = r.entries.map(importRow).filter((x) => !have.has(markOf(x)));
       const low = Math.min(...fresh.map((x) => x.rank || Infinity)), shift = im.ranked && low <= last ? last : 0; // some sites start at 1 again on each page
@@ -32,8 +32,8 @@ async function readRest(im) {
   stop();
 }
 
-function readPages(urls) {
-  const batch = S.batch = { pages: urls.map((url) => ({ url, state: "waiting", use: true })) }, hosts = new Set();
+function readPages(urls, kind) {
+  const batch = S.batch = { kind, pages: urls.map((url) => ({ url, state: "waiting", use: true })) }, hosts = new Set();
   const again = () => { if (S.batch === batch && S.view.name === "import" && !S.view.tab && !S.imported && !S.pasteFor) showBatch(); };
   const work = async () => {
     for (;;) {
@@ -41,9 +41,9 @@ function readPages(urls) {
       if (!p) return;
       const host = hostOf(p.url); hosts.add(host); p.state = "reading"; again();
       try {
-        const r = await api("/api/import", "POST", { text: p.url }, false);
+        const r = await api("/api/import", "POST", { text: p.url, kind }, false);
         if (r.need_key) throw new Error("TMDB lists need your free TMDB key. Import this one by itself first, and Shelfgap asks for it.");
-        p.im = toReview(r, p.url, { part: p }); if (!p.im.from) p.im.from = hostOf(p.url); p.state = "done";
+        p.im = toReview(r, p.url, { part: p, kind }); if (!p.im.from) p.im.from = hostOf(p.url); p.state = "done";
       } catch (e) { p.state = "failed"; p.error = e.message; p.use = false; }
       hosts.delete(host); again(); go();
     }
@@ -67,7 +67,7 @@ function showBatch() {
     p.state === "failed" && h("button", { onclick: () => { S.pasteFor = p; showImport(); } }, "Paste it")), { plain: true });
   const readAgain = async (p) => {
     p.state = "reading"; showBatch();
-    try { const r = await api("/api/import", "POST", { text: p.url }, false); if (r.need_key) throw new Error(p.error); p.im = toReview(r, p.url, { part: p }); p.im.from ||= hostOf(p.url); p.state = "done"; p.use = true; } catch (e) { p.state = "failed"; p.error = e.message; }
+    try { const r = await api("/api/import", "POST", { text: p.url, kind: b.kind }, false); if (r.need_key) throw new Error(p.error); p.im = toReview(r, p.url, { part: p, kind: b.kind }); p.im.from ||= hostOf(p.url); p.state = "done"; p.use = true; } catch (e) { p.state = "failed"; p.error = e.message; }
     if (S.batch === b && !S.imported && !S.pasteFor && S.view.name === "import" && !S.view.tab) showBatch();
   };
   const one = h("button", { onclick: () => { S.imported = together(ready().map((p) => p.im)); showImport(); } }), each = h("button", { className: "primary", onclick: () => keepEach() }), note = h("span", { className: "grow soft" });

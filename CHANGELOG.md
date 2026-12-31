@@ -1,5 +1,13 @@
 # Changes
 
+## 1.4.0
+
+- **Imports find more of what you own.** Plex adds a year or country to some titles, such as "Doctor Who (2005)" or "The Office (US)", and lists don't. Shelfgap now sees that they are the same. Lists you imported before profit too.
+- **What is on it?** When you import a list, you can say that it has TV shows, movies, or both, so a show isn't taken for a movie with the same name.
+- Titles that start with "Star" are no longer left out of some pasted lists, and "S.W.A.T." and "SWAT" count as the same title.
+- A list that gives the year of a later season, or a shorter name for a show, now asks you whether yours is the one.
+- More shows are found for the missing episodes report.
+
 ## 1.3.1
 
 - **Settings:** one menu at the bottom of the side panel now holds the colors, the password, Free up space, Library record, Titles to fix, and About and credits.

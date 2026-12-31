@@ -699,20 +699,22 @@ function showImport() {
   const text = h("textarea", { rows: 12, "aria-label": "The list", placeholder: forPage ? "Open the page, select the list, copy it and paste it here." : "https://…\n\nor\n\nThe Godfather (1972)\nHeat (1995)\n…" });
   const key = h("input", { autocomplete: "off", "aria-label": "TMDB key" }), keyBox = h("div", { className: "field", hidden: true });
   const error = h("p", { className: "error", role: "alert" }), go = h("button", { className: "primary" }, "Check against my library");
+  const about = h("select", { "aria-label": "What is on the list", onchange: (e) => { S.importKind = e.target.value; } }, ...[["", "Movies and TV shows"], ["show", "TV shows"], ["movie", "Movies"]].map(([v, t]) => h("option", { value: v }, t)));
+  about.value = (forPage && S.batch ? S.batch.kind : S.importKind) || "";
   let fileName = "", running = false;
   const run = async () => {
     if (running) return;
     const urls = addresses(text.value);
-    if (urls.length > 1 && !forPage) return urls.length > 200 ? void (error.textContent = "That's a lot of addresses. Up to 200 work at once.") : readPages(urls);
+    if (urls.length > 1 && !forPage) return urls.length > 200 ? void (error.textContent = "That's a lot of addresses. Up to 200 work at once.") : readPages(urls, about.value);
     running = go.disabled = true; error.textContent = "";
     try {
-      const r = await api("/api/import", "POST", { text: text.value, ...(key.value ? { tmdb_key: key.value } : {}) }, urls.length ? `Reading ${hostOf(urls[0])}…` : "Finding the titles in your library…");
+      const r = await api("/api/import", "POST", { text: text.value, kind: about.value, ...(key.value ? { tmdb_key: key.value } : {}) }, urls.length ? `Reading ${hostOf(urls[0])}…` : "Finding the titles in your library…");
       if (r.need_key) {
         keyBox.hidden = false;
         keyBox.replaceChildren(h("p", {}, r.refused ? "TMDB didn't accept that key. " : "TMDB links need a free key, once. ", h("a", { href: "https://www.themoviedb.org/settings/api", target: "_blank", rel: "noopener" }, "Get one from your TMDB account"), " and paste it here."), key);
         key.focus();
       } else {
-        const im = toReview({ ...r, name: r.name || fileName, link: r.link || forPage?.url }, text.value, { to: S.keepOnly ? "source" : undefined });
+        const im = toReview({ ...r, name: r.name || fileName, link: r.link || forPage?.url }, text.value, { kind: about.value, to: S.keepOnly ? "source" : undefined });
         S.pasteFor = null;
         if (S.batch) Object.assign(forPage, { im: { ...im, from: im.from || hostOf(forPage.url), part: forPage }, state: "done", use: true });
         S.imported = S.batch ? forPage.im : im;
@@ -728,7 +730,7 @@ function showImport() {
     h("h1", {}, forPage ? "Paste the list from this page" : "Import a list"),
     forPage ? h("p", { className: "kept" }, h("span", { className: "what" }, h("a", { href: /^https?:\/\//i.test(forPage.url) ? forPage.url : "https://" + forPage.url, target: "_blank", rel: "noopener noreferrer" }, forPage.url)), h("button", { type: "button", onclick: () => { S.pasteFor = null; showImport(); } }, S.batch ? "Back to all pages" : "Use another address"))
       : h("p", { className: "soft" }, "Paste the address of the page a list is on, or several addresses, one on each line. You can also paste the list itself, or everything on its page: Shelfgap finds the titles between the scores, plots and names, and shows you what it left out."),
-    forPage && error, text, keyBox, !forPage && error,
+    forPage && error, text, h("label", { className: "line" }, "What is on it?", about), keyBox, !forPage && error,
     !forPage && h("p", { className: "soft" }, "Some sites, such as IMDb, don't let programs read their pages. Copy the list there, or use the site's Export button and choose the CSV file here."),
     h("div", { className: "line" }, go, h("label", { className: "file" }, "Choose a CSV or text file", h("input", { type: "file", accept: ".csv,.txt,.tsv,text/*", onchange: async (e) => {
       const file = e.target.files[0]; if (!file) return;
@@ -779,7 +781,7 @@ function showMatches() {
     name.hidden = !!t.key || t.kind === "source"; go.disabled = saving; go.textContent = t.kind === "source" ? "Keep as a source" : t.key ? `Add ${plural(n, "title")}` : n ? `Create with ${plural(n, "title")}` : "Create an empty list";
     note.textContent = t.kind === "collection" && ticked > n ? `${plural(ticked - n, "ticked title isn't", "ticked titles aren't")} in that library.` : "";
   };
-  const called = (k) => { const i = S.byKey.get(k); return i ? `${i.title} (${i.year || "?"})${i.type === "show" ? ", TV" : ""}${S.sections.length > 2 ? `, ${S.sections.find((s) => s.id === i.section)?.title}` : ""}` : "Unknown"; };
+  const called = (k) => { const i = S.byKey.get(k); return i ? `${i.title}${i.title.includes(`(${i.year})`) ? "" : ` (${i.year || "?"})`}${i.type === "show" ? ", TV" : ""}${S.sections.length > 2 ? `, ${S.sections.find((s) => s.id === i.section)?.title}` : ""}` : "Unknown"; };
   const draw = (r) => h("div", { className: "row" + (r.use ? " on" : ""), "data-more": r.key || null },
     h("label", {}, h("input", { type: "checkbox", checked: r.use, disabled: !r.keys.length, "aria-label": `Use ${r.title}`, "data-f": "c" + r.n, onchange: (e) => { r.use = e.target.checked; rows.paint(); sync(); } })),
     h("span", { className: "num pos-n" }, r.n),
@@ -802,7 +804,7 @@ function showMatches() {
   const rows = new Rows((r) => (r.status === "owned" ? draw(r) : wanted({ ...r, maybe: r.key }, draw(r))), { foot: count("check") ? 78 : 38 });
   // The lines that didn't look like titles. Any of them can still be put in, at its own place.
   const useLine = (x) => attempt(async () => {
-    const { entries } = await api("/api/import", "POST", { text: x.text, plain: true });
+    const { entries } = await api("/api/import", "POST", { text: x.text, plain: true, kind: im.kind });
     im.left = im.left.filter((y) => y !== x);
     im.rows = [...im.rows, ...entries.map((e) => ({ ...importRow(e, 0), line: x.line }))].sort((a, b) => a.line - b.line);
     im.rows.forEach((r, n) => { r.n = n + 1; });
@@ -810,7 +812,7 @@ function showMatches() {
   });
   const everyLine = () => attempt(async () => {
     if (!(await ask("Use every line as a title?", "Do this if the titles were mostly missed. It replaces the titles found so far."))) return;
-    const r = await api("/api/import", "POST", { text: im.text, plain: true }, "Finding the titles in your library…");
+    const r = await api("/api/import", "POST", { text: im.text, plain: true, kind: im.kind }, "Finding the titles in your library…");
     im.rows = r.entries.map(importRow); im.left = []; im.show = "all"; showMatches();
   });
   const leftRows = new Rows((x) => h("div", { className: "row" }, h("div", { className: "what" }, h("div", { className: "t", title: x.text }, x.text)), h("button", { onclick: () => useLine(x) }, "This is a title")), { plain: true });
@@ -831,7 +833,7 @@ function showMatches() {
     im.next && h("button", { title: "This list is spread over several pages", onclick: () => holding(() => readRest(im)).then(() => { if (S.imported === im && S.view.name === "import" && !S.view.tab) showMatches(); }) }, "Goes on at another page. Read the rest"));
   const keepOnly = () => attempt(async () => {
     if (!im.from?.trim()) { toast("Give the source a name first."); return from.focus(); }
-    const r = await keepSource(im); S.imported = null; S.keepOnly = true; await loadCharts(); showImport();
+    const r = await keepSource(im); S.imported = null; S.importKind = ""; S.keepOnly = true; await loadCharts(); showImport();
     toast(`${r.updated ? "Updated" : "Kept"} ${im.from.trim()} with ${plural(r.count, "title")}. Paste the next one, or see the ranking.`, "See the ranking", showRanking);
   });
   let saving = false;
@@ -853,7 +855,7 @@ function showMatches() {
         got: x.use ? copy(x, t) || null : null, skip: !x.use && x.status === "owned", no: x.refused || (!x.use && x.status === "check" ? x.keys : []) })) });
       if (im.charts) await api("/api/charts/use", "POST", { kind: list.kind, key: list.key, charts: im.charts, on: true });
       else await keepSource(im, list, name.value.trim() || list.title);
-      S.imported = null; if (im.parts) S.batch = null; S.keepOnly = false; await loadLists(); await openList(list);
+      S.imported = null; S.importKind = ""; if (im.parts) S.batch = null; S.keepOnly = false; await loadLists(); await openList(list);
       const left = savedFor(list), more = left && left.total > left.have ? ` The ${plural(left.total - left.have, "missing title is", "missing titles are")} saved with it.` : "";
       toast((t.key ? report(list, r) : `Created ${list.title} with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}.`) + more);
     });

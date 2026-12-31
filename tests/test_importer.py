@@ -182,3 +182,45 @@ def test_a_list_in_one_line():
 def test_every_line_can_still_be_a_title():
     entries, left = importer.read(f"{PLOT}\n300\n\nM", owned(), plain=True)
     assert [e["title"] for e in entries] == [PLOT, "300", "M"] and not left
+
+
+# Plex puts a year or a country in the title of shows that share their name with another.
+SHOWS = [item(1, "Star Doctor", 1963, "show"), item(2, "Star Doctor (2005)", 2005, "show"), item(3, "Star Doctor (2023)", 2023, "show"),
+         item(4, "The Bureau (US)", 2005, "show"), item(5, "Long Ride (1985)", 1986, "show"), item(6, "Ogre (2022)", None, "show"),
+         item(7, "Skies: A Space Journey", 2014, "show"), item(8, "Hero's Agents of S.H.O.P.", 2013, "show"), item(9, "Gate SG-1", 1997, "show"),
+         item(10, "The Empire", 2021), item(11, "The Empire (2021)", 2021, "show")]
+
+
+def shows(text, kind=None):
+    return [(m["status"], m["keys"]) for m in match(importer.read(text, SHOWS, kind=kind)[0], SHOWS)]
+
+
+def test_a_year_or_country_in_the_title():
+    assert shows("Star Doctor (2005)") == [("owned", [2])]
+    assert shows("Star Doctor (1963)\nStar Doctor (2023)") == [("owned", [1]), ("owned", [3])]
+    assert shows("1. Star Doctor\n2. Ogre\n3. Gate SG1") == [("check", [1, 2, 3]), ("check", [6]), ("check", [9])]
+    assert shows("The Bureau (2005)") == shows("The Bureau (US) (2005)") == shows("The Bureau US (2005)") == [("owned", [4])]
+    assert shows("Long Ride (1985)") == shows("Long Ride (1986)") == [("owned", [5])]
+    assert shows("Ogre (2022)") == [("owned", [6])]
+    assert shows("Star Doctor (1990)") == [("missing", [])]
+
+
+def test_other_ways_to_write_a_show():
+    assert shows("Skies (2014)") == [("check", [7])]
+    assert shows("Agents of SHOP (2013)") == [("check", [8])]
+    assert shows("Hero's Agents of SHOP (2013)") == shows("Hero's Agents of S.H.O.P. (2013)") == [("owned", [8])]
+    assert shows("Star Doctor: Season 4 (2008)") == [("check", [2, 1])]  # the year of a season
+    assert importer.read("Star Doctor: Season 4 (2008)")[0][0]["title"] == "Star Doctor"
+
+
+def test_what_the_list_is_about():
+    assert shows("The Empire (2021)") == [("check", [10, 11])]
+    assert shows("The Empire (2021)", "show") == [("owned", [11])]
+    assert shows("The Empire (2021)", "movie") == [("owned", [10])]
+    assert shows("Title,Year,Title Type\nThe Empire,2021,Movie", "show") == [("owned", [10])]  # the list says it itself
+
+
+def test_titles_that_start_like_a_label():
+    text = "Star Doctor (1963)\nStars: Some One\nWatch Tower (1999)\nStar Wagon: Orbit (2017)\nDirector: Any One\nOgre (2022)\nCast: A, B"
+    assert [e["title"] for e in importer.read(text, SHOWS)[0]] == ["Star Doctor", "Watch Tower", "Star Wagon: Orbit", "Ogre"]
+    assert [e["title"] for e in importer.read("Star Doctor\n1963\n57 min\nOgre\n2022\n40 min\nStar Wagon\n1990\n12 min", SHOWS)[0]] == ["Star Doctor", "Ogre", "Star Wagon"]

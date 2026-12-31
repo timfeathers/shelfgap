@@ -38,6 +38,36 @@ def loose(text):
     return re.sub(r"^(?:the|a|an) (?=\S)", "", fold(text))
 
 
+# Plex tells shows with the same name apart in the title itself: "Doctor Who (2005)", "The Office (US)".
+TAIL = re.compile(rf"\s*[(\[](?:({YEAR})|[A-Z]{{2,3}})[)\]]\s*$|(?<=\S)\s+(?:US|UK)$")
+SEASON = re.compile(r"(?<=\w)\W*\b(?:season|series)\s+\d{1,2}$", re.I)
+
+
+@functools.lru_cache(maxsize=60000)
+def key(title):
+    """What a title is looked up by. Spaces don't count, so S.W.A.T. is SWAT and SG-1 is SG1."""
+    return loose(title).replace(" ", "")
+
+
+@functools.lru_cache(maxsize=60000)
+def names(title, original=""):
+    """Everything a title can be looked up by, also without the year or country behind it."""
+    return frozenset(key(t) for t in (title, TAIL.sub("", title or ""), original, TAIL.sub("", original or ""))) - {""}
+
+
+def years(item):
+    """The years an item can be from. The one in its title isn't always the one Plex keeps beside it."""
+    m = TAIL.search(item["title"])
+    return {y for y in (item["year"], m and m[1] and int(m[1])) if y}
+
+
+@functools.lru_cache(maxsize=60000)
+def _short(title):
+    """Shorter names people use for it: "Cosmos" for "Cosmos: A Spacetime Odyssey", "Jessica Jones" for "Marvel's Jessica Jones"."""
+    title = TAIL.sub("", title or "")
+    return frozenset(key(t) for t in (re.split(r":\s|\s[–—-]\s", title)[0], re.sub(r"^[^:]{2,30}?['’]s\s+(?=\S)", "", title))) - {"", key(title)}
+
+
 def _kind(text):
     text = (text or "").lower().replace(" ", "").replace("-", "")
     if "episode" in text:
@@ -52,12 +82,14 @@ def _entry(title="", year=None, imdb=None, tmdb=None, kind=None, original="", **
             "original": original.strip()}
 
 
-def read(text, items=(), plain=False):
+def read(text, items=(), plain=False, kind=None):
     """Turn whatever was pasted into entries, in the order of the list. Returns (entries, lines that were left out).
 
-    items is the library, which helps to tell titles from the text around them. plain takes every line as a title."""
+    items is the library, which helps to tell titles from the text around them. plain takes every line as a title.
+    kind is what the list is about, "movie" or "show", for the titles that don't say it themselves."""
     from . import listing  # it builds on this module
     text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ").replace("\u200b", "")
+    items = [i for i in items if kind in (None, i["type"])]
     left, entries = [], _parse_csv(text)
     if entries is None and plain:
         entries = [_entry(line, line=n) for n, line in enumerate(x.strip() for x in text.split("\n")) if line]
@@ -69,13 +101,20 @@ def read(text, items=(), plain=False):
                 and sum(bool(e["year"] or e.get("rank")) for e in rest) > len(rest) * .8
                 and not any(fold(i["title"]) == fold(first[0]["title"]) for i in items)):
             entries, left = rest, [{"text": first[0]["title"], "line": first[0]["line"]}] + left
+    return _once(entries, kind), left[:MAX]
+
+
+def _once(entries, kind=None):
+    """Each title once, with its kind filled in."""
     seen, out = set(), []
     for e in entries:
+        season = e["kind"] != "episode" and kind != "movie" and SEASON.search(e["title"])
+        e = {**e, "kind": e["kind"] or ("show" if season else kind), "title": e["title"][:season.start()] if season else e["title"]}
         mark = e["imdb"] or (e["kind"], e["tmdb"] or (fold(e["title"]), e["year"]))
         if (e["title"] or e["imdb"] or e["tmdb"]) and mark not in seen:
             seen.add(mark)
             out.append(e)
-    return out[:MAX], left[:MAX]
+    return out[:MAX]
 
 
 def parse(text):
@@ -128,23 +167,23 @@ def link(text):
     return "page", text if "://" in text else "https://" + text
 
 
-def page(url, items):
+def page(url, items, kind=None):
     """Reads the list on a web page. Returns (text, name, entries, left out, {link, next})."""
     from . import listing, webpage
     link, text, html = webpage.fetch(url)
     if not html:
-        entries, left = read(text, items)
+        entries, left = read(text, items, kind=kind)
         return text, listing.heading(left, min((e.get("line") or 0 for e in entries), default=0)), entries, left, {"link": link, "next": ""}
     doc = webpage.Page(text)
-    entries, left = read(doc.text(), items)
+    entries, left = read(doc.text(), items, kind=kind)
     if len(entries) < 5:  # some pages have nothing but posters, with the title as their description
         other = webpage.Page(text, alt=True)
-        more = read(other.text(), items)
+        more = read(other.text(), items, kind=kind)
         if len(more[0]) > max(len(entries), 4):
             doc, (entries, left) = other, more
     known = doc.known()
     if len(known) >= 5 and len(known) >= len(entries) * .8 and (len(entries) < len(known) * .8 or all(e["year"] for e in known)):
-        entries, left = known, []
+        entries, left = _once(known, kind), []
     names = [n for n in doc.names() if listing.HEADING.search(n)]
     name = (names or [listing.heading(left, min((e.get("line") or 0 for e in entries), default=0))] or [""])[0] or next(iter(doc.names()), "")
     return doc.text(), name, entries, left, {"link": link, "next": doc.after(link)}
@@ -192,15 +231,18 @@ def _alike(a, b):
 
 def match(entries, items, fuzzy=True):
     """Mark every entry as owned, check (a likely match that needs a look) or missing."""
-    by_imdb, by_tmdb, by_title, by_year = {}, {}, {}, {}
+    by_imdb, by_tmdb, by_title, by_year, by_short = {}, {}, {}, {}, {}
     for i in items:
         if i["imdb"]:
             by_imdb.setdefault(i["imdb"], []).append(i)
         if i["tmdb"]:
             by_tmdb.setdefault((i["type"], i["tmdb"]), []).append(i)
-        for name in {loose(i["title"]), loose(i["original"])} - {""}:
+        for name in names(i["title"], i["original"]):
             by_title.setdefault(name, []).append(i)
-        by_year.setdefault(i["year"], []).append(i)
+        for name in _short(i["title"]):
+            by_short.setdefault(name, []).append(i)
+        for y in years(i):
+            by_year.setdefault(y, []).append(i)
 
     def find(e):
         if e["imdb"] and e["imdb"] in by_imdb:
@@ -211,11 +253,11 @@ def match(entries, items, fuzzy=True):
                     return "owned", by_tmdb[kind, e["tmdb"]], True
         if e["kind"] == "episode":
             return "missing", [], False
-        found = {i["key"]: i for name in (loose(e["title"]), loose(e["original"])) if name
-                 for i in by_title.get(name, [])}.values()
+        mine = names(e["title"], e["original"])
+        found = {i["key"]: i for name in sorted(mine) for i in by_title.get(name, [])}.values()
         found = [i for i in found if e["kind"] in (None, i["type"])]
         if e["year"]:
-            exact = [i for i in found if i["year"] == e["year"]]
+            exact = [i for i in found if e["year"] in years(i)]
             if exact:
                 # The same title and year with another id is probably a different film.
                 clash = [i for i in exact if e["imdb"] and i["imdb"] or e["tmdb"] and i["tmdb"]]
@@ -223,14 +265,22 @@ def match(entries, items, fuzzy=True):
                     return "check", exact, False
                 exact = [i for i in exact if i not in clash]
                 return ("owned" if len({i["type"] for i in exact}) == 1 else "check"), exact, True
-            near = [i for i in found if i["year"] and abs(i["year"] - e["year"]) <= 1]
+            near = [i for i in found if any(abs(y - e["year"]) <= 1 for y in years(i))]
             if near:
                 return "check", near, True
-            name = loose(e["title"])
-            close = [(_alike(name, loose(i["title"])), i)
+            # Lists give some shows the year of a later season.
+            later = [i for i in found if e["kind"] == "show" and years(i) and min(years(i)) < e["year"]]
+            if later:
+                return "check", sorted(later, key=lambda i: -max(years(i))), False
+            part = {i["key"]: i for i in [x for n in sorted(mine) for x in by_short.get(n, [])] + [x for n in sorted(_short(e["title"])) for x in by_title.get(n, [])]
+                    if e["kind"] in (None, i["type"]) and any(abs(y - e["year"]) <= 1 for y in years(i))}
+            if part:
+                return "check", list(part.values())[:4], False
+            name = loose(TAIL.sub("", e["title"]))
+            close = [(_alike(name, loose(TAIL.sub("", i["title"]))), i)
                      for y in (-1, 0, 1) for i in by_year.get(e["year"] + y, [])
                      if e["kind"] in (None, i["type"])] if fuzzy and len(name) > 4 else []
-            close = sorted((c for c in close if c[0] >= 0.86), key=lambda c: -c[0])[:4]
+            close = sorted({c[1]["key"]: c for c in close if c[0] >= 0.86}.values(), key=lambda c: -c[0])[:4]
             return ("check", [c[1] for c in close], False) if close else ("missing", [], False)
         if found:
             return "check", found, len({(i["type"], i["year"]) for i in found}) == 1

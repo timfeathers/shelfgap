@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 import requests
 
-from .importer import fold, loose
+from .importer import TAIL, fold, names
 
 API = "https://api.tvmaze.com"
 PAUSE = 0.55      # TVmaze allows about 20 calls in 10 seconds
@@ -58,10 +58,10 @@ class TVmaze:
                 found = re.search(r"/shows/(\d+)", r.headers.get("Location", ""))
                 return int(found[1]) if found else r.json()["id"]
         if show["title"] and show["year"]:
-            r = self.get("/search/shows", q=show["title"])
+            r = self.get("/search/shows", q=TAIL.sub("", show["title"]))
             for hit in r.json() if r is not None else []:
                 s = hit["show"]
-                if loose(s["name"]) == loose(show["title"]) and (s.get("premiered") or "")[:4] == str(show["year"]):
+                if names(s["name"]) & names(show["title"]) and (s.get("premiered") or "")[:4] == str(show["year"]):
                     return s["id"]
         return None
 
