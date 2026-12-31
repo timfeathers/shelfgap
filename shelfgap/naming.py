@@ -19,6 +19,8 @@ SEASON = re.compile(r"^season[ ._-]*0*(\d{1,4})\b", re.I)
 SPECIALS = re.compile(r"^(?:specials|season[ ._-]*0+)$", re.I)
 SEASONLIKE = re.compile(r"^(?:season|series|staffel|saison|temporada|stagione|seizoen|s)[ ._-]*\d{1,4}(?!\w)|^specials?$|^extras?$|^(?:disc|disk|cd|dvd)[ ._-]*\d+$", re.I)
 PLAIN = re.compile(r"^\W*(?:(?:episode|folge|épisode|episodio|aflevering|part|chapter)\W*\d+|tb[ad]|\d+)?\W*$", re.I)
+PACK = re.compile(r"(?:s\d+(?:e\d+)*|seasons?|series|staffel|saison|temporada|stagione|seizoen|complete)$")  # a word that says which seasons are in a folder
+PLACES = {"us", "uk", "au", "ca", "nz"}
 LONGEST = 200  # bytes in a name, to stay under the 255 that most drives allow
 
 
@@ -93,6 +95,36 @@ def _names(text, item):
     return None
 
 
+def _words(text):
+    return re.findall(r"\w+", fold(re.sub(r"[._]", " ", text or "")))
+
+
+def _titles(item, own, stem):
+    """The words of each title that a folder of this show can have: from Plex, and what the folders and the file put before the season."""
+    found = [TAIL.sub("", t or "") for t in (item["title"], item["original"])]
+    for text in [*own, stem]:
+        m = re.search(r"(?<![a-z0-9])(?:s\d{1,4}|seasons?[ ._-]*\d+|\d{1,2}x\d{2,3})(?![a-z0-9]*[a-df-z])", text, re.I)
+        if m:
+            found.append(re.sub(rf"[ ._(\[-]+{YEAR}\W*$", "", text[:m.start()]))
+    return [w for t in found if (w := _words(t)) and re.search(r"[^\W\d_]|\d{2}", " ".join(w))]
+
+
+def _whole(folder, item, titles, shared):
+    """Is this the folder of the whole show? "Show S01-S06 (2011-)" is. "Show", with other titles in it as well, is a group."""
+    words = _words(HOLDS.sub(" ", folder))
+    for t in titles:
+        if words[:len(t)] != t:
+            continue
+        rest = words[len(t):]
+        while rest and rest[0] in PLACES:
+            rest = rest[1:]
+        if any(PACK.match(w) and (not shared or re.match(r"s\d|season", w)) for w in rest[:4]):
+            return True
+        if not shared and (not rest or re.fullmatch(YEAR, rest[0]) and (not item["year"] or abs(int(rest[0]) - item["year"]) <= 1)):
+            return True
+    return False
+
+
 def movie(item, files, roots, free):
     """[{path, want, level, why}] for each file of a movie."""
     out, versions = [], {(f["entry"], f["version"]) for f in files}
@@ -105,8 +137,9 @@ def movie(item, files, roots, free):
         bare = HOLDS.sub("", stem).strip()
         rest = _names(bare, item)
         level, why = "", []
-        year_in_file, year_in_folder = re.search(rf"(?<!\d){YEAR}(?!\d)", rest if rest is not None else bare), own and re.search(rf"(?<!\d){YEAR}(?!\d)", own[-1])
-        if item["year"] and not year_in_file and not year_in_folder:
+        # 2049 in "Blade.Runner.2049.mkv" is not the year of the movie, so only a year that fits counts.
+        years = [int(y) for t in (rest if rest is not None else bare, *own[-1:]) for y in re.findall(rf"(?<!\d){YEAR}(?!\d)", t)]
+        if item["year"] and not any(abs(y - item["year"]) <= 1 for y in years):
             level, why = "worth", ["no year"]
         elif not (rest is not None and item["year"] and re.match(rf"\s*\({item['year']}\)\s*(?:$|-\s*\S)", rest)):
             level, why = "style", ["written another way"]
@@ -127,8 +160,8 @@ def _sharp(resolution):
     return resolution + "p" if resolution.isdigit() else resolution.upper()
 
 
-def show(item, files, episodes, roots, free, titles=None):
-    """The same for the episodes of a show. episodes is {key: {season, number, title, aired}}."""
+def show(item, files, episodes, roots, free, titles=None, shared=()):
+    """The same for the episodes of a show. episodes is {key: {season, number, title, aired}}. shared are the folders that other titles use too."""
     out, titles = [], titles or {}
     by_path, versions = defaultdict(list), defaultdict(set)
     for f in files:
@@ -145,6 +178,9 @@ def show(item, files, episodes, roots, free, titles=None):
         at = len(own)
         while at and SEASONLIKE.match(own[at - 1]) and at > 1:
             at -= 1
+        # The outermost folder that is about this show is its folder, whatever the folders in it are called.
+        known = _titles(item, own, stem)
+        at = next((n for n in range(1, at) if _whole(own[n - 1], item, known, "/".join(folders[:top + n]) in shared)), at)
         upper, mine, seasons = own[:max(at - 1, 0)], own[at - 1] if at else "", own[at:]
         if not eps or any(e["number"] is None for e in eps):
             continue
@@ -160,6 +196,10 @@ def show(item, files, episodes, roots, free, titles=None):
             minor.append("the show's folder is written another way")
         keep_mine = bool(mine) and not why and not minor
         # The folder of the season
+        between = next((n for n, s in enumerate(seasons) if SPECIALS.match(s) or SEASON.match(s)), 0)
+        if between:
+            why.append("a folder too many")
+            seasons = seasons[between:]
         said = SPECIALS.match(seasons[0]) and (0,) or (m := SEASON.match(seasons[0])) and (int(m[1]),) if seasons else None
         if not seasons:
             why.append("no season folder")
@@ -202,6 +242,13 @@ def report(items, files, episodes, roots, fine=(), guides=None):
     by, eps, out, free = defaultdict(list), {e["key"]: e for e in episodes}, [], _Free()
     for f in files:
         by[f["item"]].append(f)
+    folders = {}  # {folder: the title in it, or None for more than one}
+    for path, i in {("/".join(split(f["path"])[0]), f["item"]) for f in files}:
+        while path:
+            if folders.setdefault(path, i) != i:
+                folders[path] = None
+            path = path.rpartition("/")[0]
+    shared = {f for f, i in folders.items() if i is None}
     for i in items:
         mine, trouble = by.get(i["key"]), (i["trouble"] or "").split()
         if not mine or "own" in trouble:
@@ -210,7 +257,7 @@ def report(items, files, episodes, roots, fine=(), guides=None):
         if "unmatched" in trouble or i["key"] not in fine and mistakes.doubt(i, sorted(paths)):
             out.append({"key": i["key"], "state": "match", "why": ["not matched" if "unmatched" in trouble else "maybe the wrong match"], "files": len(paths), "off": 0, "rows": []})
             continue
-        rows = movie(i, mine, roots, free) if i["type"] == "movie" else show(i, mine, eps, roots, free, (guides or {}).get(i["key"]))
+        rows = movie(i, mine, roots, free) if i["type"] == "movie" else show(i, mine, eps, roots, free, (guides or {}).get(i["key"]), shared)
         off = [r for r in rows if r["level"]]
         if off:
             state = "worth" if any(r["level"] == "worth" for r in off) else "style"

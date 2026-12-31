@@ -25,6 +25,9 @@ def test_movies():
     assert movies("Heat.1995.1080p.BluRay.x264-GRP/heat.1995.1080p-grp.mkv") == [("style", [("Heat (1995)/Heat (1995).mkv", ["written another way"])])]
     assert movies("Heat 1995 {edition-Director's Cut}.mkv") == [("style", [("Heat (1995)/Heat (1995) {edition-Director's Cut}.mkv", ["written another way"])])]
     assert movies("Out.2019.mkv", title="Out: What/Now?", year=2019) == [("style", [("Out - What-Now (2019)/Out - What-Now (2019).mkv", ["written another way"])])]
+    for name in ("Blade.Runner.2049", "Blade Runner 2049", "Blade.Runner.2049.1920x1080"):  # the title has a year, and it isn't the movie's
+        assert movies(name + ".mkv", title="Blade Runner 2049", year=2017) == [("worth", [("Blade Runner 2049 (2017)/Blade Runner 2049 (2017).mkv", ["no year"])])], name
+    assert movies("Blade.Runner.2049.2017.1080p.mkv", title="Blade Runner 2049", year=2017)[0][0] == "style"
     two = movies("Heat/a.mkv", "Heat/b.mkv")[0][1]
     assert [w for w, _ in two] == ["Heat (1995)/Heat (1995) - 1080p.mkv", "Heat (1995)/Heat (1995) - 1080p - version 2.mkv"]  # never the same name twice
     assert movies("1917 (2019)/1917 (2019).mkv", title="1917", year=2019) == []
@@ -58,6 +61,29 @@ def test_shows():
     assert shows((101, "Some Show (2005)/Season 01/a.s01e01e02.mkv"), (102, "Some Show (2005)/Season 01/a.s01e01e02.mkv"))[0][2] == ["Some Show (2005)/Season 01/Some Show (2005) - S01E01-E02 - Rose & The End.mkv"]
     assert shows((103, "Some Show (2005)/Season 01/x.mkv"))[0][2] == ["Some Show (2005)/Season 01/Some Show (2005) - S01E03.mkv"]
     assert shows((103, "Some Show (2005)/Season 01/x.mkv"), guide={(1, 3): "Third"})[0][2] == ["Some Show (2005)/Season 01/Some Show (2005) - S01E03 - Third.mkv"]
+
+
+def test_the_outermost_folder_of_a_show_is_its_folder():
+    good = "Some Show (2005)/Season 01/Some Show (2005) - S01E01 - Rose.mkv"
+    for outer in ("Some Show S01-S06 (2005-)", "Some.Show.S01-S06.1080p", "Some Show", "Some Show (2005)", "Some Show Complete Series", "Some Show (2005-2011) Seasons 1-6"):
+        for inner in ("Some Show Season 1", "Some.Show.S01.720p-GRP", "Some Show (2005)/Season 01", "DVD rip/Season 1", "Season 01/Some.Show.S01E01.720p"):
+            state, _, want = shows((101, f"{outer}/{inner}/some.show.s01e01.mkv"))[0]
+            assert want == [good.replace("Season 01", "Season 1") if "Season 1" in inner.split("/") else good], (outer, inner)
+    assert shows((101, "Some Show S01-S06 (2005-)/" + good)) == [("worth", ["a folder too many"], [good])]  # as 1.8.0 first left it
+    assert shows((101, "Kids/Some Show S01-S02/Some Show S01/x.mkv"))[0][2] == ["Kids/" + good]
+    assert shows((101, "Kids/Some Show S01/x.mkv"))[0][2] == ["Kids/" + good]
+    assert shows((101, "Another Name/Another.Name.S01/Another.Name.S01E01.mkv"))[0][2] == [good]  # Plex has another title than the files
+
+
+def test_a_group_folder_with_the_name_of_a_show_stays():
+    path = "Some Show (2005)/Season 01/Some Show (2005) - S01E01 - Rose.mkv"
+    r = naming.report([item(1, "Some Show", 2005, "show"), item(2, "Some Show After Dark", 2009, "show")],
+                      [file(1, "/m/TV/Some Show/" + path, 101), file(2, "/m/TV/Some Show/Some Show After Dark (2009)/Season 01/x.mkv", 900)], EPS, ROOTS)
+    assert r == []
+    r = naming.report([item(1, "Some Show", 2005, "show"), item(2, "Some Show After Dark", 2009, "show")],
+                      [file(1, "/m/TV/Some Show Complete Collection/" + path, 101), file(2, "/m/TV/Some Show Complete Collection/Some Show After Dark (2009)/Season 01/x.mkv", 900)], EPS, ROOTS)
+    assert r == []
+    assert shows((101, "Some Showcase/" + path)) == [] and shows((101, "Some Show (1978)/" + path)) == []
 
 
 def test_nameless():

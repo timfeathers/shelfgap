@@ -3,6 +3,9 @@
 ## 1.8.0
 
 - **Rename files** that Plex can get wrong, under **Settings**, then **File names**. You see every new name first, choose up to 25 titles at a time, and can put each batch back. Subtitles and pictures go along, and playlists and collections stay as they are.
+- A show whose season folders are inside a folder such as "Show S01-S06 (2011-)" gets one folder with its name, right in the library folder. A folder that other titles use too stays.
+- A movie such as "Blade.Runner.2049.mkv" counts as having no year, because the one in its name belongs to the title.
+- **File names** can be filtered and sorted by library.
 - Renaming is off until you turn it on, because Shelfgap can only read your drives. It needs an add-on: put `rename` in `COMPOSE_PROFILES` in `.env`, then run `docker compose up -d`. The add-on can't delete or overwrite a file.
 
 ## 1.7.0

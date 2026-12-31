@@ -109,6 +109,38 @@ def test_two_folders_become_one(disk):
     assert "/m/tv/Night Harbour" not in folders and "/m/tv/Night Harbour (2005)/Season 01/Night Harbour (2005) - S01E01 - Lamp.mkv" in files
 
 
+TOP = "/m/tv/Night Harbour (2005)"
+GOOD = {f"{TOP}/Season 01/Night Harbour (2005) - S01E01 - Lamp.mkv", f"{TOP}/Season 02/Night Harbour (2005) - S02E01 - Rope.mkv"}
+
+
+def test_a_folder_around_the_season_folders(disk):
+    pack = "/m/tv/Night Harbour S01-S02 (2005-)"
+    old = [f"{pack}/Night Harbour S01/a.s01e01.mkv", f"{pack}/Night Harbour S02/a.s02e01.mkv"]
+    disk.put(*old, f"{pack}/info.txt", f"{pack}/Night Harbour S01/season.nfo")
+    files, folders = disk.run(disk.plan(SHOW, old, eps((1, 1, "Lamp"), (2, 1, "Rope"))))
+    assert set(files) == GOOD | {f"{TOP}/info.txt", f"{TOP}/Season 01/season.nfo"} and pack not in folders
+
+
+@pytest.mark.parametrize("seasons", [1, 2])
+@pytest.mark.parametrize("season", ["Season 0", "S"])
+def test_a_folder_too_many(disk, seasons, season):
+    pack = "/m/tv/Night Harbour S01-S02 (2005-)"
+    old = [f"{pack}/Night Harbour (2005)/{season}{n}/Night Harbour (2005) - S0{n}E01 - {t}.mkv" for n, t in ((1, "Lamp"), (2, "Rope"))][:seasons]
+    disk.put(*old, f"{pack}/info.txt", f"{pack}/Night Harbour (2005)/{season}1/season.nfo")
+    files, folders = disk.run(disk.plan(SHOW, old, eps((1, 1, "Lamp"), (2, 1, "Rope"))[:seasons]))
+    assert set(files) == set(sorted(GOOD)[:seasons]) | {f"{TOP}/info.txt", f"{TOP}/Season 01/season.nfo"}
+    assert folders == {"/m", "/m/tv", TOP, *(f"{TOP}/Season 0{n + 1}" for n in range(seasons))}
+
+
+def test_a_folder_around_it_that_holds_another_show_stays(disk):
+    pack = "/m/tv/Night Harbour S01-S02 (2005-)"
+    old, other = [f"{pack}/Night Harbour (2005)/Season 01/Night Harbour (2005) - S01E01 - Lamp.mkv"], f"{pack}/Other (1990)/Season 01/Other (1990) - S01E01.mkv"
+    disk.put(*old, other, f"{pack}/Night Harbour (2005)/poster.jpg")
+    plan = disk.plan(SHOW, old, eps((1, 1, "Lamp")), library=[other])
+    files, _ = disk.run(plan)
+    assert set(files) == {sorted(GOOD)[0], other, f"{pack}/Night Harbour (2005)/poster.jpg"} and plan["left"] == [f"{pack}/Night Harbour (2005)"]
+
+
 def test_nothing_is_overwritten(disk):
     disk.put("/m/films/heat.mkv", "/m/films/Heat (1995)/Heat (1995).mkv")
     with pytest.raises(moving.Problem, match="already"):

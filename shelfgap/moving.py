@@ -14,6 +14,7 @@ from bisect import bisect_left
 from collections import defaultdict
 
 from .drives import ROOT
+from .naming import SEASONLIKE
 from .plex import PlexError
 
 SOCKET = os.path.join(os.environ.get("RENAME_DIR", "/rename"), "socket")
@@ -129,6 +130,7 @@ def plan(rows, mine, library, roots, root=None):
         if not os.path.isfile(disk.root + p):
             raise Problem("Shelfgap can't find its files on the drive." if not os.path.lexists(disk.root + p) else "It isn't a plain file.")
     # Folders first. A folder is renamed as a whole if everything in it goes along, with the pictures and subtitles in it.
+    sources = []  # folders that something left
     for deep in range(1, max(p.count("/") for p in todo) + 1):
         groups = defaultdict(set)
         for p in todo:
@@ -139,19 +141,26 @@ def plan(rows, mine, library, roots, root=None):
             inside = [p for p in mine if now[p].startswith(a + "/")]
             wants = {"/".join(w.split("/")[:deep + 1]) if w.count("/") > deep else "" for p in inside if (w := todo.get(p) or mine[p]) is not None}
             b = next(iter(wants)) if len(wants) == 1 else ""
+            holds, ends = {now[p].rpartition("/")[0] for p in inside}, {w.rpartition("/")[0] for p in inside if (w := todo.get(p) or mine[p]) is not None}
+            if len(holds) == 1 and holds != {a} and SEASONLIKE.match(min(holds).rpartition("/")[2]) and not SEASONLIKE.match(a.rpartition("/")[2]) and ends == {b}:
+                continue  # the season's own folder is deeper, and moves up in its turn
             if not b or a == b or b.rpartition("/")[0] != a.rpartition("/")[0]:
-                continue
+                b = next(iter(ends)) if holds == {a} and len(ends) == 1 else ""  # a season folder that goes to another folder
+                if not b or (b + "/").startswith(a + "/"):
+                    continue
             old = min(p[:len(p) - len(now[p]) + len(a)] if p.endswith(now[p][len(a):]) else "" for p in inside)  # what it is called now
             n = bisect_left(library, old + "/")
             while old and n < len(library) and library[n].startswith(old + "/") and library[n] in mine:
                 n += 1
             if not old or n < len(library) and library[n].startswith(old + "/") or disk.exists(b):
                 continue
+            if (up := a.rpartition("/")[0]) != b.rpartition("/")[0]:
+                disk.make(b.rpartition("/")[0], _top(inside[0], roots))
+                sources.append(up)
             disk.move(a, b)
             for p in inside:
                 now[p] = b + now[p][len(a):]
     # Then the files, with what belongs to them.
-    sources = []
     for p in sorted(todo):
         a, b = now[p], todo[p]
         if a == b:

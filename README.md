@@ -90,7 +90,7 @@ a year isn't checked. Shelfgap changes nothing here: open the title in Plex to f
 
 **File names**, under **Settings**, compares your files and folders with
 [Plex's naming guide](https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/) and shows the name by the
-guide beside each. **Worth fixing** is what can lead Plex wrong, such as a missing year or S01E01. **Only style** is what Plex
+guide beside each. **Worth fixing** is what can lead Plex wrong, such as a missing year or S01E01, or a folder too many around a show. **Only style** is what Plex
 reads fine.
 
 ### Renaming
