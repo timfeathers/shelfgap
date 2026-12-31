@@ -480,7 +480,7 @@ async function chooseEpisodes(show) {
       h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), go)));
   });
 }
-function ask(title, text, yes, danger) {
+function ask(title, text, yes = "Yes", danger) {
   return new Promise((done) => {
     const d = dialog(h("div", { className: "stack" }, h("h2", { style: "margin:0" }, title), h("p", { style: "margin:0" }, text),
       h("div", { className: "buttons" }, h("button", { onclick: closeDialog }, "Cancel"),
@@ -819,7 +819,7 @@ function showMatches() {
     const at = leftRows.at; showMatches(); toast(`Added ${x.text.slice(0, 60)} as a title.`); im.at = at;
   });
   const everyLine = () => attempt(async () => {
-    if (!(await ask("Use every line as a title?", "Do this if the titles were mostly missed. It replaces the titles found so far."))) return;
+    if (!(await ask("Use every line as a title?", "Do this if the titles were mostly missed. It replaces the titles found so far.", "Use every line"))) return;
     const r = await api("/api/import", "POST", { text: im.text, plain: true, kind: im.kind }, "Finding the titles in your library…");
     im.rows = r.entries.map(importRow); im.left = []; im.show = "all"; showMatches();
   });

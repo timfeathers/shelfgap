@@ -148,10 +148,16 @@ function drawNaming(d) {
   const empty = h("div", { className: "empty" }, h("h1", {}, "Nothing here"), h("p", {}, "Nothing in this group."));
   const go = h("button", { className: "primary", onclick: () => fill() }), undo = d.named > 0 && h("button", { onclick: () => unfill() }, `Put ${plural(d.named, "old name")} back`);
   const chosen = () => of("episodes").filter((s) => s.use).flatMap((s) => s.episodes.map((e) => e.key));
-  const sync = () => { const n = chosen().length; go.textContent = `Fill in ${plural(n, "name")} in Plex`; go.disabled = !n; };
+  const sync = () => { const n = chosen().length; go.textContent = `Fill in ${plural(n, "name")} in Plex`; go.disabled = !n;
+    const shown = N.tab === "episodes" ? visible() : [];
+    all.disabled = shown.every((s) => s.use); none.disabled = !shown.some((s) => s.use);
+  };
+  // Only the shows in sight, so a search narrows it.
+  const mark = (use) => { for (const s of visible()) s.use = use; rows.paint(); sync(); };
+  const all = h("button", { onclick: () => mark(true) }, "Select all"), none = h("button", { onclick: () => mark(false) }, "Select none");
   const fill = async () => {
-    const keys = chosen();
-    if (!(await ask(`Fill in ${plural(keys.length, "name")}?`, "This changes the names in Plex, not your files. Plex keeps them when it refreshes. You can put the old names back here."))) return;
+    const keys = chosen(), doubt = of("episodes").filter((s) => s.use).flatMap((s) => s.episodes).filter((e) => !e.sure).length;
+    if (!(await ask(`Fill in ${plural(keys.length, "name")}?`, `This changes the names in Plex, not your files. Plex keeps them when it refreshes. You can put the old names back here.${doubt ? ` For ${doubt.toLocaleString()} of them the guide may count differently, so look at those first.` : ""}`, `Fill in ${plural(keys.length, "name")}`))) return;
     await attempt(async () => {
       const stop = busy(`Filling in ${plural(keys.length, "name")}…`); let done = 0;
       try { for (let n = 0; n < keys.length; n += 50) done += (await api("/api/naming/episodes", "POST", { keys: keys.slice(n, n + 50) }, false)).done; } finally { stop(); if (S.view.name === "naming") await showNaming(); }
@@ -165,7 +171,7 @@ function drawNaming(d) {
     note.textContent = TABS[N.tab][1]; empty.hidden = data.length > 0; rows.el.hidden = !data.length; foot.hidden = N.tab !== "episodes" || (!data.length && !undo);
     rows.set(data, 0); sync();
   };
-  foot.replaceChildren(...[undo, h("span", { className: "grow" }), go].filter(Boolean));
+  foot.replaceChildren(...[all, none, undo, h("span", { className: "grow" }), go].filter(Boolean));
   $("main").replaceChildren(head(), h("div", { className: "bar" }, tabs, h("input", { type: "search", value: N.q, placeholder: "Find a title or file", "aria-label": "Find a title or file", oninput: (e) => { N.q = e.target.value; draw(); } }), viewBar(() => rows)), h("div", { className: "bar tools" }, note), rows.el, empty, foot);
   draw();
 }
