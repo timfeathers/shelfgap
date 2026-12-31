@@ -86,6 +86,17 @@ a week. Under **My services** you tick what you subscribe to, and can then show 
 For the last one Shelfgap compares the title and year in the name of the file or folder with what Plex shows. A name without
 a year isn't checked. Shelfgap changes nothing here: open the title in Plex to fix it, or choose **It's right**.
 
+## File names
+
+**File names**, under **Settings**, compares your files and folders with
+[Plex's naming guide](https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/) and shows the name by the
+guide beside each. **Worth fixing** is what can lead Plex wrong, such as a missing year or S01E01. **Only style** is what Plex
+reads fine. Shelfgap only shows this. It never renames a file.
+
+**Episodes without a name** fills in names in Plex, for episodes that it only calls "Episode 5". The names come from the
+episode guide, so the missing episodes check has to have run once. Nothing changes until you choose the shows and press the
+button, and **Put old names back** undoes it.
+
 ## Free up space, and the library record
 
 Both are under **Settings** at the bottom of the side panel.

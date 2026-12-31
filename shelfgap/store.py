@@ -17,6 +17,8 @@ CREATE INDEX IF NOT EXISTS items_tmdb ON items(tmdb);
 CREATE TABLE IF NOT EXISTS sections (id INTEGER PRIMARY KEY, title TEXT, type TEXT);
 CREATE TABLE IF NOT EXISTS trash (id INTEGER PRIMARY KEY AUTOINCREMENT, deleted INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS owned (show INTEGER, season INTEGER, number INTEGER, title TEXT, aired TEXT);
+CREATE TABLE IF NOT EXISTS episodes (key INTEGER PRIMARY KEY, show INTEGER, section INTEGER, season INTEGER, number INTEGER, title TEXT, aired TEXT);
+CREATE TABLE IF NOT EXISTS named (key INTEGER PRIMARY KEY, section INTEGER, old TEXT, new TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS guides (key INTEGER PRIMARY KEY, tvmaze INTEGER, status TEXT, url TEXT,
     updated INTEGER, checked INTEGER, episodes TEXT);
 CREATE TABLE IF NOT EXISTS saved (kind TEXT, key INTEGER, name TEXT, section INTEGER, data TEXT,
@@ -54,6 +56,8 @@ class Store:
                 db.execute("DROP TABLE files")  # only a copy of what Plex says, so read it again
                 db.execute("DELETE FROM settings WHERE key IN ('files_read','episode_files_read')")
             fresh = not db.execute("SELECT 1 FROM sqlite_master WHERE name='charts'").fetchone()
+            if columns and not db.execute("SELECT 1 FROM sqlite_master WHERE name='episodes'").fetchone():
+                db.execute("DELETE FROM settings WHERE key='synced'")  # read the library again, for the names of the episodes
             db.executescript(SCHEMA)
             if fresh:  # lists imported before sources were kept apart become one source each, without an order
                 for r in db.execute("SELECT kind,key,name,data FROM saved ORDER BY name COLLATE NOCASE").fetchall():
@@ -195,6 +199,36 @@ class Store:
             db.execute("DELETE FROM files WHERE type=?", (kind,))
             db.executemany(f"INSERT INTO files VALUES ('{'show' if kind == 'show' else 'movie'}',"
                            ":item,:section,:path,:size,:added,:entry,:version,:resolution)", rows)
+
+    def replace_episodes(self, files):
+        """files has a row for each file, with what Plex calls the episode in it."""
+        with self.db() as db:
+            db.execute("DELETE FROM episodes")
+            db.executemany("INSERT OR IGNORE INTO episodes VALUES (:entry,:item,:section,:season,:number,:title,:aired)", files)
+
+    def episodes(self):
+        with self.db() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM episodes")]
+
+    def name_episode(self, key, section, old, new, now):
+        """Remember a name that was filled in, or with new None that the old one is back."""
+        with self.db() as db:
+            e = db.execute("SELECT * FROM episodes WHERE key=?", (key,)).fetchone()
+            if new is None:
+                db.execute("DELETE FROM named WHERE key=?", (key,))
+            else:
+                db.execute("INSERT OR REPLACE INTO named VALUES (?,?,COALESCE((SELECT old FROM named WHERE key=?),?),?,?)", (key, section, key, old, new, now))
+            db.execute("UPDATE episodes SET title=? WHERE key=?", (old if new is None else new, key))
+            if e:
+                db.execute("UPDATE owned SET title=? WHERE show=? AND season=? AND number=?", (old if new is None else new, e["show"], e["season"], e["number"]))
+
+    def forget_name(self, key):
+        with self.db() as db:
+            db.execute("DELETE FROM named WHERE key=?", (key,))
+
+    def named(self):
+        with self.db() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM named ORDER BY at DESC, key")]
 
     def files(self):
         with self.db() as db:

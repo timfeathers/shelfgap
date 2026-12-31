@@ -1,5 +1,10 @@
 # Changes
 
+## 1.7.0
+
+- **File names**, under **Settings**: which files and folders don't follow Plex's naming guide, with the name by the guide beside each. What can lead Plex wrong is kept apart from what is only style. Shelfgap never renames a file.
+- **Episodes without a name:** fill in the names of episodes that Plex only calls "Episode 5", from the episode guide. Only the ones you choose, and you can put the old names back.
+
 ## 1.6.0
 
 - **Import a list of episodes of different series**, such as the best science fiction episodes ever: choose **Episodes of different series** under **What is on it?**. The name of the series has to stand next to each episode.

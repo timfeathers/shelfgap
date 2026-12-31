@@ -214,11 +214,16 @@ class Plex:
             if sec.get("type") == "show":
                 for el in self.pages(f"/library/sections/{sec.get('key')}/all", type=4):
                     if el.get("grandparentRatingKey"):
-                        files += _files(el, int(el.get("grandparentRatingKey")), int(sec.get("key")))
+                        about = {"season": int(el.get("parentIndex") or 0), "number": _int(el.get("index")), "title": el.get("title", ""), "aired": el.get("originallyAvailableAt") or ""}
+                        files += [{**f, **about} for f in _files(el, int(el.get("grandparentRatingKey")), int(sec.get("key")))]
                     if el.get("grandparentRatingKey") and el.get("index"):
                         out.append((int(el.get("grandparentRatingKey")), int(el.get("parentIndex") or 0),
                                     int(el.get("index")), el.get("title", ""), el.get("originallyAvailableAt") or ""))
         return out, files
+
+    def name_episode(self, section, key, title, lock=True):
+        """Gives an episode a name. A locked name stays when Plex refreshes the details."""
+        self.call(f"/library/sections/{int(section)}/all", "put", **{"type": TYPES["episode"], "id": int(key), "title.value": title, "title.locked": int(lock)})
 
     def folders(self):
         """Where each library lives, as [(title, [folders])]."""

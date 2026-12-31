@@ -3,9 +3,9 @@
 function setUpSettings() {
   const menu = $("settings-menu"), button = $("settings");
   button.prepend(icon("sliders"));
-  const entries = [["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords], ["mistakes", "Titles to fix", showMistakes], ["password", "Password", showPassword], ["credits", "About and credits", showCredits]].map(([name, text, go]) =>
+  const entries = [["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords], ["mistakes", "Titles to fix", showMistakes], ["naming", "File names", showNaming], ["password", "Password", showPassword], ["credits", "About and credits", showCredits]].map(([name, text, go]) =>
     h("button", { className: "drive", "data-tool": name, onclick: () => { menu.hidePopover(); go(); } }, text));
-  menu.prepend(...entries.slice(0, 3)); menu.append(...entries.slice(3));
+  menu.prepend(...entries.slice(0, 4)); menu.append(...entries.slice(4));
   menu.onbeforetoggle = () => { const at = button.getBoundingClientRect(); menu.style.left = `${at.left + 8}px`; menu.style.bottom = `${innerHeight - at.top + 4}px`; };
 }
 async function toolPage(name, url, draw) {
@@ -105,6 +105,68 @@ function drawMistakes(d) {
   };
   $("main").replaceChildren(h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, "Titles to fix"), h("p", { className: "soft" }, "Click a title, then Open in Plex. There, the ⋮ menu has Fix Match and Refresh Metadata. This page follows after the next Refresh library."))),
     h("div", { className: "bar" }, tabs, h("input", { type: "search", value: E.q, placeholder: "Find a title or file", "aria-label": "Find a title or file", oninput: (e) => { E.q = e.target.value; draw(); } }), viewBar(() => rows)), h("div", { className: "bar tools" }, note), rows.el, empty);
+  draw();
+}
+
+// --- file names ----------------------------------------------------------------
+const N = { tab: "", q: "" };
+const showNaming = () => toolPage("naming", "/api/naming", drawNaming);
+function drawNaming(d) {
+  const guide = h("a", { href: "https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/", target: "_blank", rel: "noopener" }, "Plex's naming guide");
+  const head = (...more) => h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, "File names"), h("p", { className: "soft" }, "How your files and folders are named, next to how ", guide, " has it. Shelfgap only shows this. It never renames a file.")), ...more);
+  if (d.reading) return $("main").replaceChildren(head(), h("div", { className: "empty" }, h("h1", {}, "Still reading"), h("p", {}, "Shelfgap is reading the names of your files and episodes from Plex. Come back in a few minutes. If this stays, press Refresh library.")));
+  const TABS = { worth: ["Worth fixing", "Plex can get these wrong, now or when it reads your library anew: the year, the season folder or the S01E01 is missing or says something else."],
+    style: ["Only style", "Plex reads these fine. They are only written in another way than the guide does it."],
+    match: ["Check the match first", "Plex may have taken these for something else, so a new name could be wrong too. Settle them under Titles to fix."],
+    episodes: ["Episodes without a name", d.guide ? "Plex only calls these something like Episode 5, and the episode guide of TVmaze has a name. This changes the name in Plex, not your files." : "This needs the episode guide. Run the check under Episodes first."] };
+  const name = (key) => { const i = S.byKey.get(key); return i.title + (i.year && !i.title.includes(`(${i.year})`) ? ` (${i.year})` : ""); };
+  const of = (tab) => (tab === "episodes" ? d.episodes.filter((s) => S.byKey.has(s.show)) : d.titles.filter((t) => t.state === tab && S.byKey.has(t.key)));
+  const size = (tab) => (tab === "episodes" ? of(tab).reduce((n, s) => n + s.episodes.length, 0) : of(tab).length);
+  if (!N.tab || !size(N.tab)) N.tab = Object.keys(TABS).find(size) || "worth";
+  const visible = () => { const q = fold(N.q); return of(N.tab).filter((t) => S.byKey.get(t.key ?? t.show).find.includes(q) || (t.now && fold(t.now).includes(q))).sort((a, b) => byName.compare(S.byKey.get(a.key ?? a.show).title, S.byKey.get(b.key ?? b.show).title)); };
+  // Names that are surely right are chosen from the start. The others wait for you.
+  for (const s of d.episodes) s.use ??= s.episodes.every((e) => e.sure);
+  const cap = (x) => x.replace(/^./, (c) => c.toUpperCase());
+  const rows = new Rows((t) => {
+    if (N.tab === "episodes") {
+      const doubt = t.episodes.filter((e) => !e.sure).length, some = t.episodes.slice(0, 3).map((e) => `S${e.season}E${e.number} ${e.new}`).join(", ");
+      return h("div", { className: "row" + (t.use ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: t.use, "aria-label": `Fill in ${name(t.show)}`, "data-f": "c" + t.show, onchange: (e) => { t.use = e.target.checked; rows.paint(); sync(); } })), poster(t.show),
+        h("div", { className: "what" }, h("div", { className: "t" }, name(t.show)), h("div", { className: "s", title: some }, `${plural(t.episodes.length, "episode")}${doubt ? `, ${doubt.toLocaleString()} to look at first` : ""} · ${some}${t.episodes.length > 3 ? "…" : ""}`)),
+        h("button", { "data-f": "n" + t.show, onclick: () => showNew(t) }, "Look"));
+    }
+    return h("div", { className: "row", "data-more": t.key }, poster(t.key), h("div", { className: "what" }, opener(t.key, name(t.key)),
+      h("div", { className: "s", title: t.now }, [cap(t.why.join(", ")), t.state !== "match" && (S.byKey.get(t.key).type === "show" ? `${t.off.toLocaleString()} of ${plural(t.files, "file")}` : t.want)].filter(Boolean).join(" · "))),
+      t.state !== "match" && h("button", { "data-f": "n" + t.key, onclick: () => showNames(t) }, "Names"));
+  });
+  const listed = (title, lines, note) => dialog(h("div", { className: "stack" }, h("h2", {}, title), note && h("p", { className: "soft" }, note), h("div", { className: "choices" }, ...lines), h("div", { className: "buttons" }, h("button", { onclick: closeDialog }, "Close")))).classList.add("more");
+  const showNames = (t) => attempt(async () => {
+    const r = (await api("/api/naming/" + t.key)).rows;
+    listed(name(t.key), r.slice(0, 300).map((x) => h("div", { className: "pair" }, h("div", { className: "soft" }, x.now), h("div", {}, x.want), h("div", { className: "soft small-print" }, cap(x.why.join(", "))))), r.length > 300 ? `The first 300 of ${r.length.toLocaleString()} files.` : "The name it has, and below it the name by the guide.");
+  });
+  const showNew = (t) => listed(name(t.show), t.episodes.map((e) => h("div", { className: "pair" }, h("div", { className: "soft" }, `S${e.season}E${e.number} ${e.old || "no name"}`), h("div", {}, e.new), !e.sure && h("div", { className: "warn" }, "The guide may count these differently. Compare one before you fill them in."))));
+  const tabs = h("div", { className: "tabs" }), note = h("p", { className: "soft" }), foot = h("div", { className: "bar picked" });
+  const empty = h("div", { className: "empty" }, h("h1", {}, "Nothing here"), h("p", {}, "Nothing in this group."));
+  const go = h("button", { className: "primary", onclick: () => fill() }), undo = d.named > 0 && h("button", { onclick: () => unfill() }, `Put ${plural(d.named, "old name")} back`);
+  const chosen = () => of("episodes").filter((s) => s.use).flatMap((s) => s.episodes.map((e) => e.key));
+  const sync = () => { const n = chosen().length; go.textContent = `Fill in ${plural(n, "name")} in Plex`; go.disabled = !n; };
+  const fill = async () => {
+    const keys = chosen();
+    if (!(await ask(`Fill in ${plural(keys.length, "name")}?`, "This changes the names in Plex, not your files. Plex keeps them when it refreshes. You can put the old names back here."))) return;
+    await attempt(async () => {
+      const stop = busy(`Filling in ${plural(keys.length, "name")}…`); let done = 0;
+      try { for (let n = 0; n < keys.length; n += 50) done += (await api("/api/naming/episodes", "POST", { keys: keys.slice(n, n + 50) }, false)).done; } finally { stop(); if (S.view.name === "naming") await showNaming(); }
+      toast(`Filled in ${plural(done, "name")}.`);
+    });
+  };
+  const unfill = () => attempt(async () => { const r = await api("/api/naming/undo", "POST", {}, "Putting the old names back…"); await showNaming(); toast(`Put ${plural(r.done, "old name")} back.`); });
+  const draw = () => {
+    const data = visible();
+    tabs.replaceChildren(...Object.entries(TABS).map(([k, [text]]) => h("button", { "aria-pressed": String(N.tab === k), onclick: () => { N.tab = k; draw(); } }, `${text} ${size(k).toLocaleString()}`)));
+    note.textContent = TABS[N.tab][1]; empty.hidden = data.length > 0; rows.el.hidden = !data.length; foot.hidden = N.tab !== "episodes" || (!data.length && !undo);
+    rows.set(data, 0); sync();
+  };
+  foot.replaceChildren(...[undo, h("span", { className: "grow" }), go].filter(Boolean));
+  $("main").replaceChildren(head(), h("div", { className: "bar" }, tabs, h("input", { type: "search", value: N.q, placeholder: "Find a title or file", "aria-label": "Find a title or file", oninput: (e) => { N.q = e.target.value; draw(); } }), viewBar(() => rows)), h("div", { className: "bar tools" }, note), rows.el, empty, foot);
   draw();
 }
 

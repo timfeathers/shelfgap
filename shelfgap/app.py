@@ -13,7 +13,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from . import episodes as eps
 from . import drives as disks
 from . import __version__
-from . import charts, cleanup, importer, listing, mistakes, offers, people, records, saved, surprise, titles, toplist, wanted, webpage
+from . import charts, cleanup, importer, listing, mistakes, naming, offers, people, records, saved, surprise, titles, toplist, wanted, webpage
 from .auth import Auth
 from .filters import Filters
 from .plex import PinSignIn, Plex, PlexError, SignInNeeded
@@ -114,7 +114,9 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             owned, files = plex().read_episodes()
             store.replace_owned(owned)
             store.replace_files("show", files)
+            store.replace_episodes(files)
             store.set("episode_files_read", int(time.time()))
+            store.set("episode_names_read", int(time.time()))
             guide_state["report"] = None
             if hours > 0 and time.time() - next((r["made"] for r in records.listing(records_dir)), 0) > records.EVERY:
                 try:
@@ -560,6 +562,77 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             raise ValueError("Expected a title")
         store.set_fine(data["key"], bool(data.get("on")))
         return jsonify(ok=True)
+
+    # --- names of files and episodes ----------------------------------------
+
+    names_state = {"stamp": None, "rows": {}}
+    names_lock = threading.Lock()
+
+    def name_report():
+        """The report on file names. It is kept until something is read again, because a large library takes a few seconds."""
+        with names_lock:
+            fine = store.fine()
+            stamp = (store.get("files_read"), store.get("episode_files_read"), store.get("guide_checked"), len(store.named()), tuple(sorted(fine)))
+            if names_state["stamp"] != stamp:
+                roots = [f for _, folders in plex().folders() for f in folders if f]
+                guides = {k: {(e[0], e[1]): e[2] for e in json.loads(g["episodes"] or "[]")} for k, g in store.guides(True).items()}
+                rows = naming.report(store.for_matching(), store.files(), store.episodes(), roots, fine, guides)
+                names_state.update(stamp=stamp, rows={r["key"]: r for r in rows}, roots=roots)
+            return names_state
+
+    def shorter(path):
+        """A path without the folder of its library, which is the same for all."""
+        root = max((r.rstrip("/\\") for r in names_state["roots"] if path.startswith(r.rstrip("/\\"))), key=len, default="")
+        return path[len(root):].lstrip("/\\")
+
+    @app.get("/api/naming")
+    def show_naming():
+        if not store.get("files_read") or not store.get("episode_names_read"):
+            return jsonify(reading=True, titles=[], episodes=[], named=[])
+        rows = name_report()["rows"].values()
+        guides = {k: json.loads(g["episodes"] or "[]") for k, g in store.guides(True).items()}
+        return jsonify(reading=False, named=len(store.named()), guide=bool(store.get("guide_checked")),
+                       titles=[{**{k: v for k, v in r.items() if k != "rows"}, "now": shorter(r["rows"][0]["path"]) if r["rows"] else "", "want": shorter(r["rows"][0]["want"]) if r["rows"] else ""} for r in rows],
+                       episodes=naming.nameless(store.shows(), store.episodes(), guides))
+
+    @app.get("/api/naming/<int:key>")
+    def show_names(key):
+        r = name_report()["rows"].get(key)
+        return jsonify(rows=[{"now": shorter(x["path"]), "want": shorter(x["want"]), "why": x["why"], "level": x["level"]} for x in r["rows"]] if r else [])
+
+    @app.post("/api/naming/episodes")
+    def name_episodes():
+        """Gives episodes in Plex the names from the episode guide. Only for the ones that were asked for, and only while they have none."""
+        wanted = set(ints(body().get("keys", [])))
+        guides = {k: json.loads(g["episodes"] or "[]") for k, g in store.guides(True).items()}
+        info, done = {e["key"]: e for e in store.episodes()}, 0
+        with write_lock:
+            for s in naming.nameless(store.shows(), list(info.values()), guides):
+                mine = [e for e in s["episodes"] if e["key"] in wanted]
+                now = {e["key"]: e["title"] for x in plex().seasons(s["show"]) for e in x["episodes"]} if mine else {}
+                for e in mine:
+                    if naming.plain(now.get(e["key"], "x")):  # it can have a name by now
+                        plex().name_episode(info[e["key"]]["section"], e["key"], e["new"])
+                        store.name_episode(e["key"], info[e["key"]]["section"], e["old"], e["new"], int(time.time()))
+                        done += 1
+        return jsonify(done=done)
+
+    @app.post("/api/naming/undo")
+    def unname_episodes():
+        """Puts back what Plex called them, and lets Plex change the name again."""
+        done, info, now = 0, {e["key"]: e["show"] for e in store.episodes()}, {}
+        with write_lock:
+            for e in store.named():
+                show = info.get(e["key"])
+                if show and show not in now:
+                    now[show] = {x["key"]: x["title"] for s in plex().seasons(show) for x in s["episodes"]}
+                if show and now[show].get(e["key"]) == e["new"]:  # not one that was changed or deleted since
+                    plex().name_episode(e["section"], e["key"], e["old"], lock=False)
+                    done += 1
+                    store.name_episode(e["key"], e["section"], e["old"], None, 0)
+                else:
+                    store.forget_name(e["key"])
+        return jsonify(done=done)
 
     @app.get("/api/records")
     def show_records():

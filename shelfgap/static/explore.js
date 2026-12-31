@@ -125,6 +125,7 @@ async function backFromPerson() {
   else if (view.name === "cleanup") showCleanup();
   else if (view.name === "records") showRecords();
   else if (view.name === "mistakes") showMistakes();
+  else if (view.name === "naming") showNaming();
   else if (view.name === "credits") showCredits();
   else showLibrary();
 }

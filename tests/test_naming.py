@@ -1,0 +1,98 @@
+from shelfgap import naming
+
+
+def item(key, title, year, type="movie", trouble=""):
+    return dict(key=key, title=title, year=year, type=type, original="", trouble=trouble, section=1)
+
+
+def file(item, path, entry=None, version=0, resolution="1080"):
+    return dict(item=item, path=path, entry=entry or item, version=version, resolution=resolution, size=1, section=1)
+
+
+ROOTS = ["/m/Movies", "/m/TV"]
+
+
+def movies(*files, title="Heat", year=1995):
+    r = naming.report([item(1, title, year)], [file(1, "/m/Movies/" + p, 1, v) for v, p in enumerate(files)], [], ROOTS)
+    return [(x["state"], [(y["want"].removeprefix("/m/Movies/"), y["why"]) for y in x["rows"]]) for x in r]
+
+
+def test_movies():
+    for fine in ("Heat (1995)/Heat (1995).mkv", "Heat (1995).mkv", "heat (1995)/heat (1995) {imdb-tt0113277}.mkv", "Heat (1995)/Heat (1995) [1080p BluRay].mkv", "Heat (1995)/Heat (1995) - 4K.mkv", "Crime/Heat (1995)/Heat (1995).mkv"):
+        assert movies(fine) == [], fine
+    assert movies("Heat.mkv") == [("worth", [("Heat (1995)/Heat (1995).mkv", ["no year"])])]
+    assert movies("Heat/Heat.mkv") == [("worth", [("Heat (1995)/Heat (1995).mkv", ["no year"])])]
+    assert movies("Heat.1995.1080p.BluRay.x264-GRP/heat.1995.1080p-grp.mkv") == [("style", [("Heat (1995)/Heat (1995).mkv", ["written another way"])])]
+    assert movies("Heat 1995 {edition-Director's Cut}.mkv") == [("style", [("Heat (1995)/Heat (1995) {edition-Director's Cut}.mkv", ["written another way"])])]
+    assert movies("Out.2019.mkv", title="Out: What/Now?", year=2019) == [("style", [("Out - What-Now (2019)/Out - What-Now (2019).mkv", ["written another way"])])]
+    two = movies("Heat/a.mkv", "Heat/b.mkv")[0][1]
+    assert [w for w, _ in two] == ["Heat (1995)/Heat (1995) - 1080p.mkv", "Heat (1995)/Heat (1995) - 1080p - version 2.mkv"]  # never the same name twice
+    assert movies("1917 (2019)/1917 (2019).mkv", title="1917", year=2019) == []
+    assert movies("1917.mkv", title="1917", year=2019)[0][0] == "worth"
+    r = naming.report([item(1, "Alien", 1979)], [file(1, "/m/Movies/Vertigo (1958).mkv")], [], ROOTS)
+    assert r[0]["state"] == "match" and r[0]["rows"] == []
+    assert naming.report([item(1, "Alien", 1979, trouble="own")], [file(1, "/m/Movies/x.mkv")], [], ROOTS) == []
+
+
+EPS = [dict(key=100 + n, show=1, season=1, number=n, title=t, aired=f"2005-01-0{n}") for n, t in enumerate(["Rose", "The End", "Episode 3"], 1)] + [dict(key=200, show=1, season=0, number=1, title="Extra", aired="")]
+
+
+def shows(*files, title="Some Show (2005)", guide=None):
+    r = naming.report([item(1, title, 2005, "show")], [file(1, "/m/TV/" + p, e) for e, p in files], EPS, ROOTS, guides={1: guide or {}})
+    return [(x["state"], x["why"], [y["want"].removeprefix("/m/TV/") for y in x["rows"]]) for x in r]
+
+
+def test_shows():
+    for fine in ("Some Show (2005)/Season 01/Some Show (2005) - S01E01 - Rose.mkv", "Some Show (2005)/Season 1/Some Show - s01e01.mkv", "Some Show (2005) {tvdb-1}/Season 01/Some Show (2005) - S01E01 - Rose [1080p].mkv",
+                 "Sci-Fi/Some Show (2005)/Season 01/Some Show (2005) - S01E01.mkv", "Some Show (2005)/Season 01/Some Show (2005) - 2005-01-01 - Rose.mkv"):
+        assert shows((101, fine)) == [], fine
+    good = "Some Show (2005)/Season 01/Some Show (2005) - S01E01 - Rose.mkv"
+    assert shows((101, "Some Show/Season 01/Some Show - S01E01 - Rose.mkv")) == [("worth", ["no year in the show's folder"], ["Some Show (2005)/Season 01/Some Show - S01E01 - Rose.mkv"])]
+    assert shows((101, "Some Show/S01/01.mkv"))[0][2] == [good]
+    assert shows((101, "Some Show/01 Rose.mkv")) == [("worth", ["no year in the show's folder", "no season folder", "no S01E01 in the name"], [good])]
+    assert shows((101, "some.show.s01e01.mkv"))[0][2] == [good]
+    assert shows((101, "Some Show (2005)/Season 01/some.show.s01e01.1080p.mkv")) == [("style", ["written another way"], [good])]
+    assert shows((101, "Some Show (2005)/Season 01/Some Show - S01E02.mkv")) == [("worth", ["another number than Plex shows"], [good])]
+    assert shows((200, "Some Show (2005)/Specials/extra.mkv"))[0][2] == ["Some Show (2005)/Specials/Some Show (2005) - S00E01 - Extra.mkv"]
+    # one file with two episodes
+    assert shows((101, "Some Show (2005)/Season 01/a.s01e01e02.mkv"), (102, "Some Show (2005)/Season 01/a.s01e01e02.mkv"))[0][2] == ["Some Show (2005)/Season 01/Some Show (2005) - S01E01-E02 - Rose & The End.mkv"]
+    assert shows((103, "Some Show (2005)/Season 01/x.mkv"))[0][2] == ["Some Show (2005)/Season 01/Some Show (2005) - S01E03.mkv"]
+    assert shows((103, "Some Show (2005)/Season 01/x.mkv"), guide={(1, 3): "Third"})[0][2] == ["Some Show (2005)/Season 01/Some Show (2005) - S01E03 - Third.mkv"]
+
+
+def test_nameless():
+    one = lambda guide: [(e["key"], e["new"], e["sure"]) for s in naming.nameless([{"key": 1}], EPS, {1: guide}) for e in s["episodes"]]  # noqa: E731
+    assert one([[1, 1, "Rose", ""], [1, 2, "The End", ""], [1, 3, "Third", ""]]) == [(103, "Third", True)]
+    assert one([[1, 3, "Third", "2005-01-03"]]) == [(103, "Third", True)]
+    assert one([[1, 3, "Third", "2005-02-03"]]) == [(103, "Third", False)]
+    assert one([[1, 1, "The End", ""], [1, 2, "Third", ""], [1, 3, "Fourth", "2005-01-03"]]) == [(103, "Fourth", False)]  # counts differently
+    assert one([[1, 3, "Episode 3", ""]]) == []
+
+
+def test_a_country_in_the_title():
+    assert shows((101, "Some Show (US) (2005)/Season 01/Some Show (US) (2005) - S01E01 - Rose.mkv"), title="Some Show (US)") == []
+    assert shows((101, "Some Show/Season 01/x.mkv"), title="Some Show (US)")[0][2] == ["Some Show (US) (2005)/Season 01/Some Show (US) (2005) - S01E01 - Rose.mkv"]
+
+
+def test_filling_in_names_and_putting_them_back(tmp_path, monkeypatch):
+    from shelfgap import plex
+    from shelfgap.app import create_app
+    from shelfgap.store import Store
+    app, store, now, calls = create_app(str(tmp_path), "http://localhost:9", "t", "", 0), Store(str(tmp_path)), {1: "Episode 1", 2: "Episode 2", 3: "Third"}, []
+    with store.db() as db:
+        db.execute("INSERT INTO items (key,type,title,year,section,original,trouble) VALUES (9,'show','Some Show',2005,1,'','')")
+    store.replace_episodes([{"entry": k, "item": 9, "section": 1, "season": 1, "number": k, "title": t, "aired": f"2005-01-0{k}"} for k, t in ((1, "Episode 1"), (2, "Episode 2"), (3, "Episode 3"))])
+    store.save_guide(9, {"id": 5, "status": "", "url": "", "updated": 0, "episodes": [[1, k, t, f"2005-01-0{k}", ""] for k, t in ((1, "One"), (2, "Two"), (3, "Three"))]}, 1)
+    store.set("files_read", 1)
+    monkeypatch.setattr(plex.Plex, "__init__", lambda self, *a: None)
+    monkeypatch.setattr(plex.Plex, "folders", lambda self: [("TV", ["/m/TV"])])
+    monkeypatch.setattr(plex.Plex, "seasons", lambda self, k: [{"season": 1, "episodes": [{"key": k, "number": k, "title": t} for k, t in now.items()]}])
+    monkeypatch.setattr(plex.Plex, "name_episode", lambda self, section, key, title, lock=True: (now.update({key: title}), calls.append((key, title, lock))))
+    web = app.test_client()
+    post = lambda path, **k: web.post(path, json=k, headers={"X-Shelfgap": "1"}).get_json()  # noqa: E731
+    assert web.get("/api/naming").get_json()["reading"]
+    store.set("episode_names_read", 1)
+    assert [e["new"] for e in web.get("/api/naming").get_json()["episodes"][0]["episodes"]] == ["One", "Two", "Three"] and not calls
+    assert post("/api/naming/episodes", keys=[1, 2, 3])["done"] == 2 and calls == [(1, "One", True), (2, "Two", True)]  # the third has a name by now
+    now[2] = "My own name"
+    assert post("/api/naming/undo")["done"] == 1 and now == {1: "Episode 1", 2: "My own name", 3: "Third"} and not store.named()
