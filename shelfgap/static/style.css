@@ -334,3 +334,5 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; }
 .credits .card h2 { margin: 0 0 6px; font-size: 16px; }
 .credits .card p { margin: 0 0 8px; }
 .credits img { display: block; height: auto; }
+.series input { flex: 1; min-width: 0; max-width: 320px; }
+.bar .series { flex: 0 1 300px; min-width: 0; }

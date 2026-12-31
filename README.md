@@ -107,6 +107,11 @@ in its data volume.
 Under **What is on it?** you can say that a list has TV shows, movies, or both. It then only looks among those, unless the list
 itself says what a title is.
 
+**Episodes of one series** is for lists such as "the 25 best episodes". Shelfgap finds the series if the list names it, or you
+choose it. It goes by season and episode number and by title, asks when the two don't agree, and makes a playlist: best
+first, in the list's order, or in season order. The titles of episodes you don't have come from the episode guide, once the
+missing episodes check has run.
+
 You can paste many addresses, one on each line. Shelfgap reads each page and shows a result for it. Then you put them all
 in one list, or keep each as a source for the combined ranking. It follows a site's robots.txt and says who it is, so some
 sites, such as IMDb, refuse. Copy and paste the list from those. Pages that only build their list in a browser need

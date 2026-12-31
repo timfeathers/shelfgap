@@ -13,7 +13,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from . import episodes as eps
 from . import drives as disks
 from . import __version__
-from . import charts, cleanup, importer, listing, mistakes, offers, people, records, saved, surprise, titles, wanted
+from . import charts, cleanup, importer, listing, mistakes, offers, people, records, saved, surprise, titles, toplist, wanted, webpage
 from .auth import Auth
 from .filters import Filters
 from .plex import PinSignIn, Plex, PlexError, SignInNeeded
@@ -733,6 +733,44 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             raise ValueError("Shelfgap found no titles on that page. Some pages only show their list in a browser: open it, copy the list and paste it here." if page
                              else "No titles found in that. Paste the list itself, or choose a CSV file.")
         return jsonify(name=name, source=where[1] if where and where[0] == "tmdb" else None, text=text, **page, ranked=sum(bool(e.get("rank")) for e in entries) >= 0.8 * len(entries), entries=importer.match(entries, items), left=left)
+
+    @app.post("/api/import/episodes")
+    def import_episodes():
+        """A list of episodes of one series. Without a show, the page or the text has to name it."""
+        data = body()
+        text, link, name = str(data.get("text") or ""), "", ""
+        where = importer.link(text)
+        if where and where[0] == "tmdb":
+            raise ValueError("TMDB lists hold movies and whole shows, not episodes.")
+        if where:
+            link, html, is_html = webpage.fetch(where[1])
+            page = webpage.Page(html) if is_html else None
+            text, name = (page.text(), next(iter(page.names()), "")) if page else (html, "")
+        if not text.strip():
+            raise ValueError("Paste the list first, or the address of its page.")
+        shows = [i for i in store.for_matching() if i["type"] == "show"]
+        picked = [s for s in shows if s["key"] == data.get("show")]
+        head = [x.strip() for x in text.split("\n") if x.strip()][:15]
+        options = picked or toplist.named(shows, name, link, *head)[:6]
+        if not options:
+            return jsonify(need_show=True, text=text, link=link, name=name)
+        guides, found = store.guides(True), []
+        for s in options:  # shows can share a name, and then the episodes tell which one it is
+            owned = [{**e, "season": x["season"]} for x in plex().seasons(s["key"]) for e in x["episodes"]]
+            series = toplist.Series(owned, json.loads((guides.get(s["key"]) or {}).get("episodes") or "[]"))
+            rows, left = toplist.read(text, series, (s["title"], s["original"] or ""))
+            found.append((sum(r["status"] == "owned" for r in rows), sum(r["status"] == "check" for r in rows), -len(found), s, series, rows, left))
+        *_, s, series, rows, left = max(found, key=lambda f: f[:3])
+        if not rows and picked:
+            raise ValueError(f"Shelfgap found no episodes of {s['title']} in that. Some pages only show their list in a browser: open it, copy the list and paste it here.")
+        if not rows:
+            return jsonify(need_show=True, text=text, link=link, name=name)
+
+        def spot(p):
+            mine = series.at.get(p)
+            return {"season": p[0], "number": p[1], "title": series.label.get(p, ""), "key": mine and mine["key"]}
+        return jsonify(show={"key": s["key"], "title": s["title"], "year": s["year"]}, text=text, link=link, name=name, left=left,
+                       rows=[{**r, "picks": [[spot(p) for p in pick] for pick in r["picks"]]} for r in rows])
 
     # --- what imported lists still need -------------------------------------
 

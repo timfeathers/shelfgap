@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.0
+
+- **Import a list of episodes**, such as the 25 best of a series: choose **Episodes of one series** under **What is on it?**. Shelfgap finds them by season and episode number or by title, and makes a playlist: best first, in the list's order, or in season order.
+
 ## 1.4.0
 
 - **Imports find more of what you own.** Plex adds a year or country to some titles, such as "Doctor Who (2005)" or "The Office (US)", and lists don't. Shelfgap now sees that they are the same. Lists you imported before profit too.

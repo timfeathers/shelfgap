@@ -693,21 +693,29 @@ async function showTrash() {
 const TICK = { owned: "In your library", check: "Please check", missing: "Not in your library" };
 function showImport() {
   openTab();
-  if (S.imported) return showMatches();
+  if (S.imported) return S.imported.top ? showTop() : showMatches();
   if (S.batch && !S.pasteFor) return showBatch();
   const forPage = S.pasteFor;
   const text = h("textarea", { rows: 12, "aria-label": "The list", placeholder: forPage ? "Open the page, select the list, copy it and paste it here." : "https://…\n\nor\n\nThe Godfather (1972)\nHeat (1995)\n…" });
   const key = h("input", { autocomplete: "off", "aria-label": "TMDB key" }), keyBox = h("div", { className: "field", hidden: true });
   const error = h("p", { className: "error", role: "alert" }), go = h("button", { className: "primary" }, "Check against my library");
-  const about = h("select", { "aria-label": "What is on the list", onchange: (e) => { S.importKind = e.target.value; } }, ...[["", "Movies and TV shows"], ["show", "TV shows"], ["movie", "Movies"]].map(([v, t]) => h("option", { value: v }, t)));
-  about.value = (forPage && S.batch ? S.batch.kind : S.importKind) || "";
+  const about = h("select", { "aria-label": "What is on the list", onchange: (e) => { S.importKind = e.target.value; which.hidden = S.importKind !== "episodes"; } }, ...[["", "Movies and TV shows"], ["show", "TV shows"], ["movie", "Movies"], ...(S.batch ? [] : [["episodes", "Episodes of one series"]])].map(([v, t]) => h("option", { value: v }, t)));
+  const which = seriesBox();
+  about.value = (forPage && S.batch ? S.batch.kind : S.importKind) || ""; which.hidden = about.value !== "episodes";
   let fileName = "", running = false;
   const run = async () => {
     if (running) return;
     const urls = addresses(text.value);
+    if (urls.length > 1 && about.value === "episodes") return void (error.textContent = "Read one page of episodes at a time.");
     if (urls.length > 1 && !forPage) return urls.length > 200 ? void (error.textContent = "That's a lot of addresses. Up to 200 work at once.") : readPages(urls, about.value);
     running = go.disabled = true; error.textContent = "";
     try {
+      if (about.value === "episodes") {
+        const im = await readEpisodes(text.value, which.key(), forPage?.url);
+        if (im) { S.pasteFor = null; S.imported = im; if (S.view.name === "import" && !S.view.tab) showTop(); } else error.textContent = "The list doesn't say which series it is about, or it isn't in your library. Choose the series above.";
+        running = go.disabled = false;
+        return;
+      }
       const r = await api("/api/import", "POST", { text: text.value, kind: about.value, ...(key.value ? { tmdb_key: key.value } : {}) }, urls.length ? `Reading ${hostOf(urls[0])}…` : "Finding the titles in your library…");
       if (r.need_key) {
         keyBox.hidden = false;
@@ -730,7 +738,7 @@ function showImport() {
     h("h1", {}, forPage ? "Paste the list from this page" : "Import a list"),
     forPage ? h("p", { className: "kept" }, h("span", { className: "what" }, h("a", { href: /^https?:\/\//i.test(forPage.url) ? forPage.url : "https://" + forPage.url, target: "_blank", rel: "noopener noreferrer" }, forPage.url)), h("button", { type: "button", onclick: () => { S.pasteFor = null; showImport(); } }, S.batch ? "Back to all pages" : "Use another address"))
       : h("p", { className: "soft" }, "Paste the address of the page a list is on, or several addresses, one on each line. You can also paste the list itself, or everything on its page: Shelfgap finds the titles between the scores, plots and names, and shows you what it left out."),
-    forPage && error, text, h("label", { className: "line" }, "What is on it?", about), keyBox, !forPage && error,
+    forPage && error, text, h("label", { className: "line" }, "What is on it?", about), which, keyBox, !forPage && error,
     !forPage && h("p", { className: "soft" }, "Some sites, such as IMDb, don't let programs read their pages. Copy the list there, or use the site's Export button and choose the CSV file here."),
     h("div", { className: "line" }, go, h("label", { className: "file" }, "Choose a CSV or text file", h("input", { type: "file", accept: ".csv,.txt,.tsv,text/*", onchange: async (e) => {
       const file = e.target.files[0]; if (!file) return;
