@@ -343,3 +343,10 @@ fieldset.plain legend { padding: 0; margin-bottom: 6px; }
 dialog pre { margin: 0; padding: 8px 10px; background: var(--tint); border-radius: 6px; overflow-x: auto; user-select: all; }
 dialog .choices h3 { margin: 12px 0 4px; font-size: 15px; }
 .bar > h1.wide { flex: 1 0 auto; max-width: 100%; overflow-wrap: anywhere; }
+.list.deep .open { padding-left: 32px; }
+details > summary { cursor: pointer; padding: 8px 0; }
+.choices .list { width: 100%; margin: 0; border: 0; gap: 12px; text-align: left; }
+.choices .list .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.choices .list .n { color: var(--soft); }
+.choices summary { padding: 8px 12px; }
+.list > .open:only-child .n { margin-right: 32px; }

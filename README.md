@@ -168,6 +168,8 @@ heading. If it was one list after all, press **It's one list**.
 **Kept lists** has every list you imported as it was published, with its name, link and date. They stay in Shelfgap, in
 folders if you like, and don't fill up Plex. Tick the ones you want there and press **Make playlists in Plex**. You can put
 the same words in front of each name, so they stay together. **More** takes them out of Plex again.
+The side panel shows the playlists of a folder as one line that you can open. Plex itself has no folders for playlists, so
+there only the words in front of the names keep them together.
 
 **Combined ranking** makes one ranking from all of them, from one folder, or without the lists you leave out. Think of each list as a jury member: first place gets 100 points,
 number 10 gets 87, number 50 gets 55 and number 100 gets 38, and the points are added up. How long a list is doesn't

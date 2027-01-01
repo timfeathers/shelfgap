@@ -4,6 +4,18 @@ const K = { folder: null, q: "", show: "", at: 0, picked: new Set() }; // folder
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const folders = () => [...new Set(S.charts.map((c) => c.folder).filter(Boolean))].sort((a, b) => order.compare(a, b));
 const inPlex = (c) => c.lists.map((x) => S.lists.find((y) => same(x, y))).filter(Boolean);
+/** Playlists and collections by the folder of the kept list they were made from: [[folder, lists], ...], those without one last.
+ One that was made from several lists, such as a combined ranking, stands apart. */
+function byFolder(lists) {
+  const from = new Map(), out = new Map();
+  for (const c of S.charts) for (const x of c.lists) { const id = `${x.kind}/${x.key}`; from.set(id, from.has(id) ? "" : c.folder); }
+  for (const l of lists) { const f = from.get(`${l.kind}/${l.key}`) || ""; if (!out.has(f)) out.set(f, []); out.get(f).push(l); }
+  return [...out].sort(([a], [b]) => !a - !b || order.compare(a, b));
+}
+/** Its name without the words that only repeat the folder: "Kate" for "Critics: Kate". */
+const inFolder = (l, folder) => (folder && fold(l.title).startsWith(fold(folder) + " ") && l.title.slice(folder.length).replace(/^\s*[:–—-]\s*/, "").trim()) || l.title;
+/** The choices of a menu, each folder under its own heading. */
+const listOptions = (lists, draw) => byFolder(lists).flatMap(([f, some]) => (f ? [h("optgroup", { label: f }, some.map(draw))] : some.map(draw)));
 const keptFacts = (c) => [plural(c.count, "title"), `${c.have.toLocaleString()} in your library`, c.unsure && `${c.unsure.toLocaleString()} to check`].filter(Boolean).join(" · ");
 const saveOff = () => localStorage.setItem("sources-off", JSON.stringify([...R.off]));
 const folderInput = (value, set) => h("input", { value: value || "", maxLength: 100, placeholder: "No folder", "aria-label": "Folder", list: "folders", autocomplete: "off", oninput: (e) => set(e.target.value) });

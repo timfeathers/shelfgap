@@ -263,12 +263,20 @@ function drawSide() {
   const q = fold($("side-find").value), nav = $("lists"), top = nav.scrollTop, focus = nav.contains(document.activeElement) ? document.activeElement.dataset.f : null;
   const groups = sideGroups(), full = groups.filter((g) => g.lists.length || g.id === "playlists"), empty = groups.filter((g) => !g.lists.length && g.id[0] === "c");
   const head = (id, open, ...kids) => h("button", { className: "fold", "aria-expanded": String(open), "data-f": id, disabled: !!q, onclick: () => { setFolded(id, open); drawSide(); } }, h("span", { className: "chev", "aria-hidden": "true" }), ...kids);
-  const row = (l, g) => h("div", { className: "list" + (same(l, S.view) ? " here" : ""), style: `--h:${hue(l)}` },
+  const row = (l, g, folder) => h("div", { className: "list" + (same(l, S.view) ? " here" : "") + (folder ? " deep" : ""), style: `--h:${hue(l)}` },
     h("button", { className: "open", title: l.title, "aria-current": same(l, S.view) ? "page" : null, "data-f": `${g.id}/${l.kind}/${l.key}`, onclick: () => openList(l) },
-      g.id === "pins" && icon(iconOf(l)), h("span", { className: "name" }, l.title),
+      g.id === "pins" && icon(iconOf(l)), h("span", { className: "name" }, inFolder(l, folder)),
       savedFor(l)?.ready > 0 && h("span", { className: "badge", title: "Missing titles that are now in your library" }, `${savedFor(l).ready} to add`), h("span", { className: "n" }, l.smart ? "smart" : l.count.toLocaleString())),
     h("button", { className: "pin", "aria-pressed": String(l.pinned), "aria-label": `${l.pinned ? "Unpin" : "Pin"} ${l.title}`, title: l.pinned ? "Unpin" : "Pin to the top", "data-f": `${g.id}/pin/${l.kind}/${l.key}`,
       onclick: () => attempt(async () => { await api(path(l) + "/pin", "POST", { pinned: !l.pinned }); l.pinned = !l.pinned; drawSide(); }) }, icon("pin")));
+  // Lists made from kept lists in a folder stand behind one line with its name.
+  const shelf = (g, lists) => (q || g.id === "pins" ? lists.map((l) => row(l, g)) : byFolder(lists).flatMap(([f, some]) => {
+    if (!f) return some.map((l) => row(l, g));
+    const id = `open:${g.id}:${f}`, open = folded.has(id), ready = some.filter((l) => savedFor(l)?.ready > 0).length, here = !open && some.some((l) => same(l, S.view));
+    return [h("div", { className: "list" + (here ? " here" : ""), style: g.hue == null ? "" : `--h:${g.hue}` }, h("button", { className: "open", "aria-expanded": String(open), "data-f": id, title: f, onclick: () => { setFolded(id, !open); drawSide(); } },
+      h("span", { className: "chev", "aria-hidden": "true" }), h("span", { className: "name" }, `📁 ${f}`), !open && ready > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${ready} ready`), h("span", { className: "n" }, some.length.toLocaleString()))),
+    ...(open ? some.map((l) => row(l, g, f)) : [])];
+  }));
   let hits = 0;
   const parts = full.flatMap((g) => {
     const lists = q ? g.lists.filter((l) => fold(l.title).includes(q)) : g.lists;
@@ -278,7 +286,7 @@ function drawSide() {
     return [h("section", { className: "group", style: g.hue == null ? "" : `--h:${g.hue}` },
       h("h3", {}, head(g.id, open, icon(g.icon), h("span", { className: "name" }, g.title, g.what && h("span", { className: "sr" }, ` ${g.what.toLowerCase()}`)),
         !open && waiting > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${waiting} ready`), h("span", { className: "n" }, q ? `${lists.length} of ${g.lists.length}` : g.lists.length.toLocaleString()))),
-      open && (lists.length ? lists.map((l) => row(l, g)) : h("p", { className: "soft" }, "None yet. Use New to make one.")))];
+      open && (lists.length ? shelf(g, lists) : h("p", { className: "soft" }, "None yet. Use New to make one.")))];
   });
   // The heading between playlists and the libraries' collections.
   const at = q ? parts.findIndex((p, n) => full.filter((g) => g.id !== "pins" && g.lists.some((l) => fold(l.title).includes(q)))[n]?.id[0] === "c") : full.findIndex((g) => g.id[0] === "c");
@@ -295,7 +303,7 @@ function drawSide() {
   if (focus) nav.querySelector(`[data-f="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   const ids = full.map((g) => g.id), anyOpen = ids.some((id) => !folded.has(id));
   $("side-fold").textContent = anyOpen ? "Fold all" : "Unfold all"; $("side-fold").disabled = !!q;
-  $("side-fold").onclick = () => { for (const id of ids) setFolded(id, anyOpen); drawSide(); };
+  $("side-fold").onclick = () => { for (const id of ids) setFolded(id, anyOpen); for (const id of [...folded]) if (anyOpen && id.startsWith("open:")) setFolded(id, false); drawSide(); };
   let tool = false;
   for (const b of document.querySelectorAll("#settings-menu [data-tool]")) S.view.name === b.dataset.tool ? (tool = true, b.setAttribute("aria-current", "page")) : b.removeAttribute("aria-current");
   $("settings").classList.toggle("on", tool);
@@ -424,7 +432,10 @@ function chooseList(items) {
   const go = (l) => { closeDialog(); addTo(l, items); };
   const draw = (q) => {
     shown = fits.filter((l) => fold(l.title).includes(fold(q)));
-    box.replaceChildren(...(shown.length ? shown.slice(0, 200).map((l) => h("button", { type: "button", className: "list", onclick: () => go(l) }, h("span", { className: "name" }, l.title), h("span", { className: "n" }, l.kind)))
+    const one = (l) => h("button", { type: "button", className: "list", onclick: () => go(l) }, h("span", { className: "name" }, l.title), h("span", { className: "n" }, l.kind));
+    const groups = byFolder(shown), loose = groups.find(([f]) => !f)?.[1] || [];
+    // Without a word to look for, each folder is one line at the end.
+    box.replaceChildren(...(shown.length ? q ? shown.slice(0, 200).map(one) : [...loose.slice(0, 200).map(one), ...groups.filter(([f]) => f).map(([f, some]) => h("details", {}, h("summary", {}, `📁 ${f} (${plural(some.length, "list")})`), some.map(one)))]
       : [h("p", { className: "soft" }, "No list with that name.")]));
   };
   const find = h("input", { type: "search", placeholder: "Type to find a list", "aria-label": "Find a list", oninput: (e) => draw(e.target.value) });
@@ -762,13 +773,14 @@ function showImport() {
 }
 function savedLists() {
   if (!S.saved.length) return h("p", { className: "soft" }, "Shelfgap keeps the titles you're missing from each list you import, so you can come back and add them later.");
-  return h("section", {}, h("h2", {}, "Lists you imported"), ...S.saved.map((s) => {
+  const one = (s) => {
     const l = S.lists.find((x) => same(x, s)), miss = s.total - s.have;
     return h("div", { className: "kept" }, h("div", { className: "what" }, h("div", { className: "t" }, l ? l.title : s.name),
       h("div", { className: "s" }, l ? `You have ${s.have.toLocaleString()} of ${s.total.toLocaleString()}${s.ready ? `, and ${s.ready.toLocaleString()} more turned up` : ""}` : "This list was deleted outside Shelfgap")),
     l ? h("button", { type: "button", onclick: () => openList(l, false, miss ? "missing" : "in") }, miss ? `See ${miss.toLocaleString()} missing` : "Open")
       : h("button", { type: "button", onclick: () => attempt(async () => { await api(`/api/saved/${s.kind}/${s.key}`, "DELETE"); await loadLists(); showImport(); }) }, "Forget it"));
-  }));
+  };
+  return h("section", {}, h("h2", {}, "Lists you imported"), ...byFolder(S.saved).map(([f, some]) => (f ? h("details", { className: "kept-in" }, h("summary", {}, `📁 ${f} (${plural(some.length, "list")})`), some.map(one)) : some.map(one))).flat());
 }
 const importRow = (e, n) => ({ ...e, n: n + 1, use: e.tick && e.status !== "missing", key: e.keys[0] });
 function showMatches() {
@@ -776,7 +788,7 @@ function showMatches() {
   const name = h("input", { value: im.name, placeholder: "Name for the new list", "aria-label": "Name", maxLength: 200, oninput: (e) => { im.name = e.target.value; } });
   const to = h("select", { "aria-label": "Where to put them", onchange: (e) => { im.to = e.target.value; sync(); } },
     h("option", { value: "playlist" }, "New playlist"), !im.charts && !im.parts && h("option", { value: "source" }, "No playlist, only keep it in Shelfgap"), ...S.sections.map((s) => h("option", { value: "c" + s.id }, `New collection in ${s.title}`)),
-    ...S.lists.filter((l) => !l.smart).map((l) => h("option", { value: `${l.kind}/${l.key}` }, `Add to ${l.title} (${l.kind})`)));
+    ...listOptions(S.lists.filter((l) => !l.smart), (l) => h("option", { value: `${l.kind}/${l.key}` }, `Add to ${l.title} (${l.kind})`)));
   const again = im.name && S.lists.find((l) => !l.smart && fold(l.title) === fold(im.name));
   if (im.to) to.value = im.to; else if (again) to.value = `${again.kind}/${again.key}`;
   if (!to.value) to.value = "playlist";

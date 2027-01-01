@@ -72,7 +72,7 @@ function showTop() {
     left ? leftRows.set(im.left, 0) : rows.set(im.rows.filter((r) => im.see === "all" || r.status === im.see), 0);
   };
   const name = h("input", { value: im.name, placeholder: "Name for the new playlist", "aria-label": "Name", maxLength: 200, oninput: (e) => { im.name = e.target.value; im.renamed = true; } });
-  const to = h("select", { "aria-label": "Where to put them", onchange: (e) => { im.to = e.target.value; sync(); } }, h("option", { value: "" }, "New playlist"), ...S.lists.filter((l) => !l.smart && l.kind === "playlist").map((l) => h("option", { value: l.key }, `Add to ${l.title}`)));
+  const to = h("select", { "aria-label": "Where to put them", onchange: (e) => { im.to = e.target.value; sync(); } }, h("option", { value: "" }, "New playlist"), ...listOptions(S.lists.filter((l) => !l.smart && l.kind === "playlist"), (l) => h("option", { value: l.key }, `Add to ${l.title}`)));
   to.value = im.to || ""; if (to.selectedIndex < 0) to.value = "";
   const order = h("select", { "aria-label": "Order", onchange: (e) => { im.order = e.target.value; } }, ...[im.ranked && ["best", "Best first"], ["list", "In the list's order"], im.show && ["aired", "In season order"]].filter(Boolean).map(([v, t]) => h("option", { value: v }, t)));
   order.value = im.order;

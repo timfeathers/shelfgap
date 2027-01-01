@@ -1,5 +1,9 @@
 # Changes
 
+## 1.11.0
+
+- **Folders in the side panel:** playlists made from kept lists in a folder are one line there, which opens when you click it. The menus for choosing a list and the lists on the import page have the same folders.
+
 ## 1.10.1
 
 - **Importing many lists:** titles that share a place, such as "3 (tie)", are all found, and lists with such places are no longer missed or run together with the next one.

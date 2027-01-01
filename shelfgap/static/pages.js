@@ -98,7 +98,7 @@ function showBatch() {
   });
   $("main").replaceChildren(importTabs("import"), h("div", { className: "bar" }, h("h1", { className: "grow" }, b.text ? `Found ${plural(b.pages.length, "list")}` : busyWith ? `Reading ${plural(b.pages.length, "page")}, ${busyWith.toLocaleString()} to go` : `Read ${(b.pages.length - failed).toLocaleString()} of ${plural(b.pages.length, "page")}`),
     b.text && h("button", { title: "Reads the text again without splitting it", onclick: () => attempt(async () => {
-      const r = await api("/api/import", "POST", { text: b.text, kind: b.kind, one: true }, "Finding the titles in your library…"); S.batch = null; S.imported = toReview(r, b.text, { kind: b.kind }); showImport();
+      const r = await api("/api/import", "POST", { text: b.text, kind: b.kind, one: true }, "Finding the titles in your library…"); if (S.batch !== b) return; S.batch = null; S.imported = toReview(r, b.text, { kind: b.kind }); showImport();
     }) }, "It's one list"), h("button", { onclick: () => { S.batch = null; showImport(); } }, "Start over")),
   h("div", { className: "bar source" }, h("label", { className: "soft", htmlFor: "batch-folder" }, "Keep them in the folder"), Object.assign(folderInput(b.folder, (v) => { b.folder = v; }), { id: "batch-folder" }), folderNames(), settle), batchRows.el, h("div", { className: "bar picked" }, note, one, each));
   batchRows.set(b.pages, at); sync();
