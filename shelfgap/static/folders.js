@@ -2,18 +2,19 @@
 // Folders for playlists, collections and kept lists.
 const F = { folder: null, q: "", picked: new Set() };
 const folders = () => Object.keys(S.folders).sort((a, b) => order.compare(a, b));
-/** The folder you put it in, or else that of the kept list it was made from. One made from lists in several folders stands apart. */
-function folderFor(l) {
-  const id = `${l.kind}/${l.key}`;
-  if (id in S.placed) return S.placed[id];
-  const from = new Set(S.charts.filter((c) => c.lists.some((x) => same(x, l))).map((c) => c.folder));
-  return from.size === 1 ? [...from][0] : "";
+/** The folder you put it in, or else that of the kept list it was made from. */
+const folderFor = (l) => S.placed[listId(l)] ?? madeFrom().get(listId(l)) ?? "";
+/** The folder of the kept list that each was made from. One made from many lists, such as a top 100 of a folder, isn't in any.
+ Two are fine, because a list that was imported twice counts as two. The server has the same rule. */
+function madeFrom() {
+  const from = new Map();
+  for (const c of S.charts) for (const x of c.lists) { const id = listId(x); from.has(id) ? from.get(id).push(c.folder) : from.set(id, [c.folder]); }
+  return new Map([...from].map(([id, f]) => [id, f.length < 3 && new Set(f).size === 1 ? f[0] : ""]));
 }
 /** Playlists and collections by folder: [[folder, lists], ...], those without one last. */
 function byFolder(lists) {
-  const from = new Map(), out = new Map();
-  for (const c of S.charts) for (const x of c.lists) { const id = `${x.kind}/${x.key}`; from.set(id, from.has(id) && from.get(id) !== c.folder ? "" : c.folder); }
-  for (const l of lists) { const id = `${l.kind}/${l.key}`, f = S.placed[id] ?? from.get(id) ?? ""; if (!out.has(f)) out.set(f, []); out.get(f).push(l); }
+  const from = madeFrom(), out = new Map();
+  for (const l of lists) { const id = listId(l), f = S.placed[id] ?? from.get(id) ?? ""; if (!out.has(f)) out.set(f, []); out.get(f).push(l); }
   return sorted([...out]);
 }
 const sorted = (groups) => groups.sort(([a], [b]) => !a - !b || order.compare(a, b));
@@ -31,11 +32,11 @@ function showFolder(folder, at = 0) {
   if (F.folder !== folder) Object.assign(F, { folder, q: "" });
   S.view = { name: "folder" }; S.target = null; document.body.classList.remove("show-side");
   drawSide();
-  const all = S.lists.filter((l) => folderFor(l) === folder), keeps = S.charts.filter((c) => c.folder === folder).length;
+  const all = (byFolder(S.lists).find(([f]) => f === folder) || [, []])[1], keeps = S.charts.filter((c) => c.folder === folder).length;
   F.picked = new Set([...F.picked].filter((id) => all.some((l) => listId(l) === id)));
   const visible = () => { const q = fold(F.q); return all.filter((l) => !q || (" " + fold(l.title)).includes(" " + q)); }, chosen = () => all.filter((l) => F.picked.has(listId(l)));
   const tick = (list, on) => { for (const l of list) on ? F.picked.add(listId(l)) : F.picked.delete(listId(l)); rows.paint(); say(); };
-  const rows = folderRows = new Rows((x) => h("div", { className: "row" + (F.picked.has(listId(x)) ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: F.picked.has(listId(x)), "aria-label": `Choose ${x.title}`, "data-f": "c" + listId(x), onchange: (e) => tick([x], e.target.checked) })),
+  const rows = folderRows = new Rows((x) => h("div", { "data-drag": listId(x), className: "row" + (F.picked.has(listId(x)) ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: F.picked.has(listId(x)), "aria-label": `Choose ${x.title}`, "data-f": "c" + listId(x), onchange: (e) => tick([x], e.target.checked) })),
     h("div", { className: "what" }, h("button", { className: "t", "data-f": "k" + listId(x), onclick: () => openList(x) }, x.title), h("div", { className: "s" }, `${whatIs(x)} · ${sizeOf(x)}`))), { plain: true });
   const note = h("span", { className: "grow soft" }), out = h("button", { onclick: () => putIn(chosen(), "") }, "Take out of folder"), move = h("button", { onclick: () => moveLists(chosen()) }, "Move to another folder");
   const say = () => { const n = chosen().length; note.textContent = n ? `${plural(n, "list")} chosen` : ""; move.disabled = out.disabled = !n; };
@@ -46,12 +47,13 @@ function showFolder(folder, at = 0) {
   rows.el, none, h("div", { className: "bar picked", hidden: !all.length }, h("button", { onclick: () => tick(visible(), true) }, "Select all"), h("button", { onclick: () => { F.picked.clear(); tick([], false); } }, "Select none"), note, out, move));
   draw(at); say();
 }
-function newFolder(name = "") {
-  askLine("New folder", "Name", h("input", { value: name, maxLength: 100, autocomplete: "off" }), "Make folder", async (folder) => { const r = await api("/api/folders", "POST", { folder }); closeDialog(); setFolded(`open:playlists:${r.folder}`, true); await loadLists(); showFolder(r.folder); });
+/** lists: what to put in it right away. */
+function newFolder(name = "", lists = []) {
+  askLine("New folder", "Name", h("input", { value: name, maxLength: 100, autocomplete: "off" }), "Make folder", async (folder) => { const r = await api("/api/folders", "POST", { folder }); closeDialog(); setFolded(`open:playlists:${r.folder}`, true); if (lists.length) return putIn(lists, r.folder); await loadLists(); showFolder(r.folder); });
 }
 /** Choose which lists go in the folder, those without one first. */
 function addLists(folder) {
-  const all = S.lists.map((l) => [l, folderFor(l)]).filter(([, f]) => f !== folder).sort(([, a], [, b]) => !!a - !!b), picked = new Set(), box = h("div", { className: "choices" });
+  const all = byFolder(S.lists).flatMap(([f, some]) => some.map((l) => [l, f])).filter(([, f]) => f !== folder).sort(([, a], [, b]) => !!a - !!b), picked = new Set(), box = h("div", { className: "choices" });
   const go = h("button", { className: "primary", disabled: true }, "Add"), say = () => { go.disabled = !picked.size; go.textContent = picked.size ? `Add ${plural(picked.size, "list")}` : "Add"; };
   const shown = () => all.filter(([l]) => (" " + fold(l.title)).includes(" " + fold(find.value)));
   const draw = () => { const some = shown(); box.replaceChildren(...(some.length ? some.map(([l, f]) => h("label", { className: "check" }, h("input", { type: "checkbox", checked: picked.has(l), onchange: (e) => { e.target.checked ? picked.add(l) : picked.delete(l); say(); } }), h("span", {}, l.title, h("span", { className: "soft" }, ` ${f ? `in 📁 ${f}` : whatIs(l)}`)))) : [h("p", { className: "soft" }, all.length ? "No list with that name." : "There are no other lists.")])); };
@@ -63,13 +65,15 @@ function addLists(folder) {
 function moveLists(list) {
   askLine(`Move ${plural(list.length, "list")}`, "Folder. Choose one, or type a new name to make one.", folderInput("", () => {}), "Move", async (folder) => { if (!folder) throw new Error("Give the folder a name."); closeDialog(); await putIn(list, folder); }, folderNames());
 }
+const place = (list, folder) => api("/api/folders/place", "POST", { lists: list.map((l) => ({ kind: l.kind, key: l.key })), folder }, "Moving…");
 const putIn = (list, folder) => attempt(async () => {
-  const to = (await api("/api/folders/place", "POST", { lists: list.map((l) => ({ kind: l.kind, key: l.key })), folder }, "Moving…")).folder;
+  const before = byFolder(list), to = (await place(list, folder)).folder;
   F.picked.clear(); await reloadKept();
   const code = S.folders[to]?.code, moved = new Set(list.map(listId)), plan = code ? await api("/api/folders/plan", "POST", { folder: to, code }, false) : { names: [] };
-  const text = to ? `Moved ${plural(list.length, "list")} to ${to}.` : `Took ${plural(list.length, "list")} out of the folder.`;
+  const text = to ? `Moved ${(list.length === 1 ? list[0].title : plural(list.length, "list"))} to ${to}.` : `Took ${(list.length === 1 ? list[0].title : plural(list.length, "list"))} out of the folder.`;
   // Names in Plex only change if you ask for it.
-  plan.names.some((r) => moved.has(`playlist/${r.key}`)) ? toast(text, `Put ${code} in front of the names`, () => previewNames(to, code, plan)) : toast(text);
+  const undo = ["Undo", async () => { for (const [f, some] of before) await place(some, f); await reloadKept(); toast("Moved back."); }], rename = [`Put ${code} in front of the names`, () => previewNames(to, code, plan)];
+  plan.names.some((r) => moved.has(`playlist/${r.key}`)) ? toast(text, ...undo, rename) : toast(text, ...undo);
 });
 async function deleteFolder(folder) {
   if (!(await ask(`Delete the folder ${folder}?`, "Its lists stay. They move out of the folder.", "Delete folder", true))) return;

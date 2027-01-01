@@ -289,3 +289,14 @@ def test_your_own_folders(c):
     c("POST", "/api/folders/restore", {})
     c("POST", "/api/charts/drop", {"charts": [chart]})  # the playlist stays where it was
     assert now() == ({"Critics", "rainy Days"}, {"collection/6": "rainy Days", "playlist/5": "Critics"})
+
+
+def test_a_list_made_from_many_is_in_no_folder(c):
+    ids = [c("POST", "/api/charts", {"name": f"P{n}", "folder": "Critics", "rows": [{"title": f"Lost River {n}"}]})["id"] for n in range(3)]
+    use = {"kind": "playlist", "key": 9, "on": True}
+    c("POST", "/api/charts/use", {**use, "charts": ids[:2]})
+    c("POST", "/api/folders/place", {"lists": [use], "folder": ""})
+    assert c("GET", "/api/charts")["placed"] == {"playlist/9": ""}  # it would be in Critics otherwise
+    c("POST", "/api/charts/use", {**use, "charts": ids})
+    c("POST", "/api/folders/place", {"lists": [use], "folder": ""})
+    assert c("GET", "/api/charts")["placed"] == {}

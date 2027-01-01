@@ -55,7 +55,7 @@ async function showRanking() {
 /** Titles that only one list has, the ones it puts highest first. */
 const oddOnes = (d) => d.titles.filter((t) => t.places.length === 1).sort((a, b) => (a.places[0][1] || 9999) - (b.places[0][1] || 9999) || (b.rating || 0) - (a.rating || 0) || a.place - b.place);
 /** The kept lists that belong to a folder: those in it, and those that the playlists in it were made from. */
-const listsIn = (folder) => { const there = (byFolder(S.lists).find(([f]) => f === folder) || [, []])[1]; return S.charts.filter((c) => c.folder === folder || there.some((l) => c.lists.some((x) => same(x, l)))); };
+const listsIn = (folder) => { const there = (byFolder(S.lists).find(([f]) => f === folder) || [, []])[1]; const ids = new Set(there.filter((l) => chartsOf(l).length < 3).map(listId)); return S.charts.filter((c) => c.folder === folder || c.lists.some((x) => ids.has(listId(x)))); };
 const openRanking = (folder = null, tab = "all") => { Object.assign(R, { folder, tab, at: 0, q: "" }); return showRanking(); };
 /** What is counted, all lists or one folder. This is the first choice on the page. */
 function scope() {
@@ -81,7 +81,7 @@ function drawRanking() {
     return t.key ? row : wanted(t, row);
   });
   rankRows.el.addEventListener("scroll", () => { if (rankRows.el.isConnected) R.at = rankRows.at; });
-  const redraw = (at = 0) => { const data = visible(); rankRows.el.hidden = !data.length; none.hidden = data.length > 0; rankRows.set(data, at); R.at = at; const n = Math.min(R.take || Infinity, data.length); go.textContent = `Make a list from the first ${n.toLocaleString()}`; go.disabled = !n; };
+  const redraw = (at = 0) => { const data = visible(); rankRows.el.hidden = !data.length; none.hidden = data.length > 0; rankRows.set(data, at); R.at = at; const n = Math.min(R.take || Infinity, data.length); go.textContent = `Make a list of ${n < data.length ? `the first ${n.toLocaleString()}` : `all ${n.toLocaleString()}`}…`; go.disabled = !n; };
   const pick = (key, label, options, then) => h("select", { "aria-label": label, onchange: (e) => { R[key] = e.target.value; then(); } }, options.map(([v, t]) => h("option", { value: v, selected: String(R[key]) === String(v) }, t)));
   const tab = (id, text) => h("button", { "aria-pressed": String(R.tab === id), onclick: () => { R.tab = id; R.at = 0; drawRanking(); } }, text);
   const none = h("div", { className: "empty", hidden: true }, h("p", {}, "Nothing fits what you chose above."));
@@ -110,11 +110,32 @@ function howCounted(back) {
       h("li", {}, "With equal points, the title on more lists goes first, then the one with the highest place, then the better rated one."), h("li", {}, `“${LEAN.high}” gives first places more points than the numbers above, compared with the other places.`)),
     h("div", { className: "buttons" }, h("button", { className: "primary", onclick: go }, typeof back === "function" ? "Back" : "Close"))));
 }
-/** Goes through the same page as an import, so titles you don't have are remembered with the new list. */
+/** Asks for the name, the kind and the folder, and makes the list. Titles you don't have are remembered with it. */
 function listFromRanking(titles, d, tab) {
-  const [name, what] = { odd: ["On one list only", "Titles that only one list mentions"], next: ["Watch next", "The most listed titles you hadn't watched"] }[tab] || [`Most listed${R.folder ? ` in ${R.folder}` : ""}`, "Most listed titles"];
-  S.imported = { name, charts: d.charts.map((c) => c.id), show: "all", left: [],
+  const where = R.folder || "all lists", all = titles.length === (tab === "odd" ? oddOnes(d).length : d.titles.length);
+  const [first, what] = { odd: [`Only on one list of ${where}`, "Titles that only one list mentions"], next: [`Watch next from ${where}`, "The most listed titles you hadn't watched"] }[tab] || [all ? `Most listed in ${where}` : `Top ${titles.length} of ${where}`, "Most listed titles"];
+  const im = { name: first, charts: d.charts.map((c) => c.id), show: "all", left: [], folder: "",
     about: `${what}, from ${plural(d.charts.length, "list")} on ${new Date().toLocaleDateString(undefined, { dateStyle: "medium" })}.`,
     rows: titles.map((t, n) => ({ title: t.title, year: t.year, imdb: t.imdb, tmdb: t.tmdb, kind: t.kind, original: t.original, status: t.key ? "owned" : t.maybe ? "check" : "missing", keys: [t.key || t.maybe].filter(Boolean), key: t.key || t.maybe, use: !!t.key, n: n + 1 })) };
-  showImport();
+  const name = h("input", { value: im.name, required: true, maxLength: 200 }), folder = folderInput("", () => {}), error = h("p", { className: "error", role: "alert" }), note = h("p", { className: "soft", style: "margin:0" }), go = h("button", { className: "primary" });
+  const kind = h("select", { onchange: () => sync() }, h("option", { value: "playlist" }, "Playlist"), S.sections.map((s) => h("option", { value: s.id }, `Collection in ${s.title}`)));
+  const target = () => (kind.value === "playlist" ? { kind: "playlist" } : { kind: "collection", section: +kind.value }), unsure = im.rows.filter((r) => r.status === "check").length;
+  const sync = () => {
+    const t = target(), keys = keysFor(im, t), shows = t.kind === "playlist" ? keys.map((k) => S.byKey.get(k)).filter((i) => i?.type === "show") : [];
+    note.textContent = [`You have ${keys.length.toLocaleString()} of these ${plural(titles.length, "title")}${t.kind === "collection" ? " in that library" : ""}.`, keys.length < titles.length && "The others are saved with the list, so you can add them when you have them.",
+      shows.length > 0 && `A playlist holds episodes, so ${plural(shows.length, "TV show brings", "TV shows bring")} ${plural(shows.reduce((n, i) => n + (i.episodes || 0), 0), "episode")}.`, unsure > 0 && `${plural(unsure, "title")} may be yours too, but the year or name is a little different.`].filter(Boolean).join(" ");
+    go.textContent = `Create ${t.kind}`; go.disabled = !keys.length;
+  };
+  // The page of an import shows every title, and can also add them to a list that is there already.
+  const look = () => { closeDialog(); Object.assign(im, { name: name.value, folder: folder.value.trim(), to: kind.value === "playlist" ? "playlist" : "c" + kind.value }); S.imported = im; showImport(); };
+  dialog(h("form", { onsubmit: async (e) => {
+    e.preventDefault(); error.textContent = "";
+    const t = target(), title = name.value.trim();
+    if (S.lists.some((l) => l.kind === t.kind && (t.kind === "playlist" || l.section === t.section) && fold(l.title) === fold(title))) { error.textContent = `You have a ${t.kind} with that name already. Choose another one.`; return name.focus(); }
+    im.folder = folder.value.trim(); go.disabled = true;
+    const done = busy(`Creating ${title}…`);
+    try { await holding(async () => { await putImport(im, t, title); closeDialog(); }); } catch (err) { error.textContent = err.message; go.disabled = false; } finally { done(); }
+  } }, h("h2", {}, `New list with ${plural(titles.length, "title")}`), h("label", { className: "field" }, "Name", name), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Folder, if you like", folder), folderNames(), note, error,
+  h("div", { className: "buttons" }, h("button", { type: "button", onclick: look }, unsure ? `Check ${plural(unsure, "title")} first` : "See the titles first"), h("span", { className: "grow" }), h("button", { type: "button", onclick: closeDialog }, "Cancel"), go)));
+  sync(); name.focus(); name.select();
 }

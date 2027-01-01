@@ -54,10 +54,10 @@ function outdated(now) {
 // Back at a page that was left open: see if Shelfgap was updated meanwhile.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) call("/api/status", "GET").catch(() => {}); });
 let toastTimer;
-function toast(text, label, act) {
+function toast(text, label, act, ...more) {
   const box = $("toast");
   box.replaceChildren(h("span", {}, text));
-  if (label) box.append(h("button", { onclick: () => { box.classList.remove("show"); attempt(act); } }, label));
+  for (const [say, go] of label ? [[label, act], ...more] : []) box.append(h("button", { onclick: () => { box.classList.remove("show"); attempt(go); } }, say));
   ($("dialog").open ? $("dialog") : document.body).append(box); // a window covers everything outside it
   box.classList.add("show");
   clearTimeout(toastTimer);
@@ -280,8 +280,8 @@ function drawSide() {
   const q = fold($("side-find").value), nav = $("lists"), top = nav.scrollTop, focus = nav.contains(document.activeElement) ? document.activeElement.dataset.f : null;
   const groups = sideGroups(), full = groups.filter((g) => g.lists.length || g.id === "playlists"), empty = groups.filter((g) => !g.lists.length && g.id[0] === "c");
   const head = (id, open, ...kids) => h("button", { className: "fold", "aria-expanded": String(open), "data-f": id, disabled: !!q, onclick: () => { setFolded(id, open); drawSide(); } }, h("span", { className: "chev", "aria-hidden": "true" }), ...kids);
-  const row = (l, g, folder) => h("div", { className: "list" + (same(l, S.view) ? " here" : "") + (folder ? " deep" : ""), style: `--h:${hue(l)}` },
-    h("button", { className: "open", title: l.title, "aria-current": same(l, S.view) ? "page" : null, "data-f": `${g.id}/${l.kind}/${l.key}`, onclick: () => openList(l) },
+  const row = (l, g, folder) => h("div", { className: "list" + (same(l, S.view) ? " here" : "") + (folder ? " deep" : "") + (picks.has(listId(l)) ? " chosen" : ""), style: `--h:${hue(l)}`, "data-drag": listId(l), "data-drop": q || g.id === "pins" ? null : folder || "" },
+    h("button", { className: "open", title: l.title, "aria-current": same(l, S.view) ? "page" : null, "data-f": `${g.id}/${l.kind}/${l.key}`, onclick: (e) => sideClick(e, l) },
       g.id === "pins" && icon(iconOf(l)), h("span", { className: "name" }, inFolder(l, folder)),
       savedFor(l)?.ready > 0 && h("span", { className: "badge", title: "Missing titles that are now in your library" }, `${savedFor(l).ready} to add`), h("span", { className: "n" }, l.smart ? "smart" : l.count.toLocaleString())),
     h("button", { className: "pin", "aria-pressed": String(l.pinned), "aria-label": `${l.pinned ? "Unpin" : "Pin"} ${l.title}`, title: l.pinned ? "Unpin" : "Pin to the top", "data-f": `${g.id}/pin/${l.kind}/${l.key}`,
@@ -290,7 +290,7 @@ function drawSide() {
   const shelf = (g, lists) => (q || g.id === "pins" ? lists.map((l) => row(l, g)) : sorted([...byFolder(lists), ...(g.id === "playlists" ? bareFolders() : [])]).flatMap(([f, some]) => {
     if (!f) return some.map((l) => row(l, g));
     const id = `open:${g.id}:${f}`, open = folded.has(id), ready = some.filter((l) => savedFor(l)?.ready > 0).length, here = S.view.name === "folder" && F.folder === f || !open && some.some((l) => same(l, S.view));
-    return [h("div", { className: "list dir" + (here ? " here" : ""), style: g.hue == null ? "" : `--h:${g.hue}` },
+    return [h("div", { className: "list dir" + (here ? " here" : ""), style: g.hue == null ? "" : `--h:${g.hue}`, "data-drop": f },
       h("button", { className: "turn", "aria-expanded": String(open), "aria-label": `${open ? "Close" : "Open"} ${f}`, "data-f": id, onclick: () => { setFolded(id, !open); drawSide(); } }, h("span", { className: "chev", "aria-hidden": "true" })),
       h("button", { className: "open", title: f, "data-f": "go" + id, "aria-current": S.view.name === "folder" && F.folder === f ? "page" : null, onclick: () => { setFolded(id, true); showFolder(f); } },
         h("span", { className: "name" }, `📁 ${f}`), !open && ready > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${ready} ready`), h("span", { className: "n" }, some.length.toLocaleString())),
@@ -304,9 +304,9 @@ function drawSide() {
     hits += lists.length;
     const open = !!q || !folded.has(g.id), waiting = g.id === "pins" ? 0 : g.lists.filter((l) => savedFor(l)?.ready > 0).length;
     return [h("section", { className: "group", style: g.hue == null ? "" : `--h:${g.hue}` },
-      h("h3", {}, head(g.id, open, icon(g.icon), h("span", { className: "name" }, g.title, g.what && h("span", { className: "sr" }, ` ${g.what.toLowerCase()}`)),
+      h("h3", { "data-drop": q || g.id === "pins" ? null : "" }, head(g.id, open, icon(g.icon), h("span", { className: "name" }, g.title, g.what && h("span", { className: "sr" }, ` ${g.what.toLowerCase()}`)),
         !open && waiting > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${waiting} ready`), h("span", { className: "n" }, q ? `${lists.length} of ${g.lists.length}` : g.lists.length.toLocaleString()))),
-      open && !q && g.id === "playlists" && h("button", { className: "add-folder", "data-f": "new-folder", onclick: () => newFolder() }, "＋ New folder"),
+      open && !q && g.id === "playlists" && h("button", { className: "add-folder", "data-f": "new-folder", "data-drop-new": "", title: "You can also drag lists here, or onto a folder", onclick: () => newFolder() }, "＋ New folder"),
       open && (lists.length || (!q && g.id === "playlists" && bareFolders().length) ? shelf(g, lists) : h("p", { className: "soft" }, "None yet. Use New to make one.")))];
   });
   // The heading between playlists and the libraries' collections.
@@ -490,7 +490,7 @@ function newList(items = [], name = "") {
       if (folder.value.trim()) await api("/api/folders/place", "POST", { lists: [{ kind: list.kind, key: r.key }], folder: folder.value });
       closeDialog(); S.picked.clear(); await loadLists();
       const made = S.lists.find((l) => l.kind === list.kind && l.key === r.key) || { ...list, key: r.key, title: title.value };
-      await openList(made);
+      await showNew(made);
       toast(`Created ${made.title}${r.added ? ` with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}` : ""}.`);
     } catch (err) { error.textContent = err.message; save.disabled = false; }
   } }, h("h2", {}, items.length ? `New list from ${plural(items.length, "title")}` : "New list"),
@@ -805,6 +805,35 @@ function savedLists() {
   };
   return h("section", {}, h("h2", {}, "Lists you imported"), ...byFolder(S.saved).map(([f, some]) => (f ? h("details", { className: "kept-in" }, h("summary", {}, `📁 ${f} (${plural(some.length, "list")})`), some.map(one)) : some.map(one))).flat());
 }
+/** The copy to use: a film can be in two libraries, and a collection needs the one from its own. */
+function copyFor(r, t) {
+  if (t.kind !== "collection") return r.key;
+  if (S.byKey.get(r.key)?.section === t.section) return r.key;
+  const chosen = S.byKey.get(r.key);
+  return r.keys.find((k) => { const i = S.byKey.get(k); return i?.section === t.section && chosen && i.title === chosen.title && i.year === chosen.year; });
+}
+const keysFor = (im, t) => [...new Set(im.rows.filter((r) => r.use).map((r) => copyFor(r, t)).filter(Boolean))];
+/** Makes the new list, or adds to the list t, and remembers the whole source, so what's missing now can be added when it turns up. */
+async function putImport(im, t, title) {
+  const keys = keysFor(im, t);
+  let list = t, r;
+  if (t.key) r = await api(path(t) + "/items", "POST", { items: keys });
+  else { r = await api("/api/lists", "POST", { ...t, title, items: keys, keep_order: true, summary: im.about }); list = { ...t, key: r.key, title: title.trim() }; }
+  await api(`/api/saved/${list.kind}/${list.key}`, "POST", { source: im.source, rows: im.rows.map(({ title, year, imdb, tmdb, kind, original, ...x }) => ({ title, year, imdb, tmdb, kind, original,
+    got: x.use ? copyFor(x, t) || null : null, skip: !x.use && x.status === "owned", no: x.refused || (!x.use && x.status === "check" ? x.keys : []) })) });
+  if (im.charts) await api("/api/charts/use", "POST", { kind: list.kind, key: list.key, charts: im.charts, on: true });
+  else await keepSource(im, list, title.trim() || list.title);
+  if (im.charts && !t.key) await api("/api/folders/place", "POST", { lists: [{ kind: list.kind, key: list.key }], folder: im.folder || "" });
+  await loadLists(); await showNew(list);
+  const left = savedFor(list), more = left && left.total > left.have ? ` The ${plural(left.total - left.have, "missing title is", "missing titles are")} saved with it.` : "";
+  toast((t.key ? report(list, r) : `Created ${list.title} with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}.`) + more);
+}
+/** Opens a list and makes sure that you can see it in the side panel. */
+function showNew(list) {
+  const group = list.kind === "playlist" ? "playlists" : "c" + list.section, folder = folderFor(list);
+  $("side-find").value = ""; setFolded(group, false); if (folder) setFolded(`open:${group}:${folder}`, true);
+  return openList(list);
+}
 const importRow = (e, n) => ({ ...e, n: n + 1, use: e.tick && e.status !== "missing", key: e.keys[0] });
 function showMatches() {
   const im = S.imported, count = (s) => im.rows.filter((r) => r.status === s).length;
@@ -822,14 +851,7 @@ function showMatches() {
     if (v[0] === "c" && !v.includes("/")) return { kind: "collection", section: +v.slice(1) };
     return S.lists.find((l) => `${l.kind}/${l.key}` === v);
   };
-  /** The copy to use: a film can be in two libraries, and a collection needs the one from its own. */
-  const copy = (r, t) => {
-    if (t.kind !== "collection") return r.key;
-    if (S.byKey.get(r.key)?.section === t.section) return r.key;
-    const chosen = S.byKey.get(r.key);
-    return r.keys.find((k) => { const i = S.byKey.get(k); return i?.section === t.section && chosen && i.title === chosen.title && i.year === chosen.year; });
-  };
-  const chosen = () => { const t = target(); return [...new Set(im.rows.filter((r) => r.use).map((r) => copy(r, t)).filter(Boolean))]; };
+  const chosen = () => keysFor(im, target());
   const note = h("span", { className: "soft" });
   const sync = () => {
     const n = chosen().length, ticked = im.rows.filter((r) => r.use).length, t = target();
@@ -902,17 +924,8 @@ function showMatches() {
     go.disabled = true;
     const done = busy(t.key ? `Adding ${plural(keys.length, "title")} to ${t.title}…` : `Creating ${name.value.trim()} with ${plural(keys.length, "title")}…`);
     await attempt(async () => {
-      let list = t, r;
-      if (t.key) r = await api(path(t) + "/items", "POST", { items: keys });
-      else { r = await api("/api/lists", "POST", { ...t, title: name.value, items: keys, keep_order: true, summary: im.about }); list = { ...t, key: r.key, title: name.value.trim() }; }
-      // Remember the whole source, so what's missing now can be added when it turns up.
-      await api(`/api/saved/${list.kind}/${list.key}`, "POST", { source: im.source, rows: im.rows.map(({ title, year, imdb, tmdb, kind, original, ...x }) => ({ title, year, imdb, tmdb, kind, original,
-        got: x.use ? copy(x, t) || null : null, skip: !x.use && x.status === "owned", no: x.refused || (!x.use && x.status === "check" ? x.keys : []) })) });
-      if (im.charts) await api("/api/charts/use", "POST", { kind: list.kind, key: list.key, charts: im.charts, on: true });
-      else await keepSource(im, list, name.value.trim() || list.title);
-      S.imported = null; S.importKind = ""; if (im.parts) S.batch = null; S.keepOnly = false; await loadLists(); await openList(list);
-      const left = savedFor(list), more = left && left.total > left.have ? ` The ${plural(left.total - left.have, "missing title is", "missing titles are")} saved with it.` : "";
-      toast((t.key ? report(list, r) : `Created ${list.title} with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}.`) + more);
+      await putImport(im, t, name.value);
+      S.imported = null; S.importKind = ""; if (im.parts) S.batch = null; S.keepOnly = false;
     });
     done(); saving = false;
     sync();

@@ -1126,8 +1126,9 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         out = {}
         for c in store.charts():
             for x in c["lists"]:
-                out.setdefault((x["kind"], x["key"]), set()).add(c["folder"])
-        return {key: f.pop() if len(f) == 1 else "" for key, f in out.items()}
+                out.setdefault((x["kind"], x["key"]), []).append(c["folder"])
+        # One made from many lists, such as a top 100 of a folder, isn't in any. Two are fine: the same list may be imported twice.
+        return {key: f[0] if len(f) < 3 and len(set(f)) == 1 else "" for key, f in out.items()}
 
     def put_in(lists, folder):
         follows = from_lists()
