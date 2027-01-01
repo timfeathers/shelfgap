@@ -33,13 +33,18 @@ async function api(url, method = "GET", data, say) {
 async function call(url, method, data) {
   let r;
   try {
-    r = await fetch(url, { method, headers: { "X-Shelfgap": "1", ...(data ? { "Content-Type": "application/json" } : {}) }, body: data && JSON.stringify(data) });
+    r = await fetch(url, { method, headers: { "X-Shelfgap": document.body.dataset.version, ...(data ? { "Content-Type": "application/json" } : {}) }, body: data && JSON.stringify(data) });
   } catch { throw new Error("Can't reach Shelfgap. Is the container running?"); }
+  const now = r.headers.get("X-Shelfgap-Version");
+  if (now && now !== document.body.dataset.version) $("updated").hidden = false;
   const out = await r.json().catch(() => ({}));
   if (r.status === 401 && out.login) location.replace("/login");
   if (!r.ok) throw new Error(out.error || `Shelfgap answered with an error (${r.status}).`);
   return out;
 }
+$("updated").onclick = () => location.reload();
+// Back at a page that was left open: see if Shelfgap was updated meanwhile.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) call("/api/status", "GET").catch(() => {}); });
 let toastTimer;
 function toast(text, label, act) {
   const box = $("toast");
