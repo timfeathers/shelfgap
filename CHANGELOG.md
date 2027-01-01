@@ -1,5 +1,13 @@
 # Changes
 
+## 1.10.0
+
+- **Rename titles under Only style** too, up to 100 at a time. It only makes the names tidier, so nothing is ticked for you.
+- **Keep the quality:** new names can end with what the old ones say about it, such as [1080p BluRay]. This is on from the start, and you can turn it off in the preview.
+- **Old names.txt:** the preview can also leave a text file in each folder with the old name of every file. Putting the batch back takes the text file away, unless you changed it.
+- A movie in a folder that other movies use too, such as "Alien Collection", stays in that folder and gets its own folder inside it.
+- If a rename is refused halfway, the step before it is now put back in every case.
+
 ## 1.9.0
 
 - **Many lists in one document:** paste the pages of many people's top 10s one after another, and Shelfgap makes a list of each, with its own name. A title that could be more than one movie is asked about once for all of them.

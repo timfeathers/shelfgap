@@ -1,8 +1,9 @@
 """The optional renaming add-on: a second container that gives media files and folders another name.
 
 It is the only part of Shelfgap that can change the media drives, so it is kept small, has no network, and imports nothing
-else from the app. All it can do is rename within one drive, make a folder, and remove a folder that is empty. It never
-deletes a file, and never puts one over another. Each step is written down before it is taken, so everything can be put
+else from the app. All it can do is rename within one drive, make a folder, remove a folder that is empty, and write a new
+text file called "Old names". It never puts a file over another, and the only file it ever removes is such a text file of its
+own, when a batch is put back and nobody changed the text. Each step is written down before it is taken, so everything can be put
 back, also after the power went out halfway.
 
     python -I renamer.py FOLDER      FOLDER holds the socket that the app talks to, and the notes.
@@ -21,6 +22,7 @@ import time
 ROOT = os.environ.get("DRIVES_DIR", "/drives")
 MOST = 16 * 1024 * 1024
 NOREPLACE = 1
+NOTE = re.compile(r"Old names(?: \d{1,4})?\.txt")
 ID = re.compile(r"\d{1,12}")
 
 
@@ -79,6 +81,42 @@ def make(path, like=None):
         pass
 
 
+def write(path, text):
+    """A new text file with the old names."""
+    here = place(path)
+    if not isinstance(text, str) or not NOTE.fullmatch(os.path.basename(path)):
+        raise No("Shelfgap can't do that.")
+    s = os.stat(os.path.dirname(here))
+    try:
+        f = os.open(here, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        raise No("There already is a text file with the old names.")
+    try:
+        with open(f, "wb") as out:
+            out.write(text.encode())
+            out.flush()
+            os.fsync(out.fileno())
+    except OSError:
+        os.unlink(here)
+        raise
+    try:
+        os.chown(here, s.st_uid, s.st_gid)
+        os.chmod(here, stat.S_IMODE(s.st_mode) & 0o666)
+    except OSError:  # some drives have no owners
+        pass
+
+
+def unwrite(path, text):
+    """Take that text file away again, unless someone changed it."""
+    here = place(path)
+    if not NOTE.fullmatch(os.path.basename(path)) or not os.path.lexists(here) or not stat.S_ISREG(os.lstat(here).st_mode):
+        return
+    with open(here, "rb") as f:
+        is_ours = text.encode().startswith(f.read(MOST))  # half of it, if the power went out
+    if is_ours:
+        os.unlink(here)
+
+
 class Notes:
     """What was done, one file for each batch, one line for each step."""
     def __init__(self, folder):
@@ -134,6 +172,9 @@ def back(steps):
                 os.rmdir(place(step[0]))
             except OSError:  # something else is in it now, or it's gone
                 pass
+        elif kind == "note":
+            if os.path.isdir(os.path.dirname(ROOT + step[0])):
+                unwrite(*step)
         elif kind == "drop" and not os.path.isdir(place(step[0])):
             make(step[0], step[1:])
 
@@ -142,9 +183,10 @@ def run(notes, batch, key, steps):
     """Take the steps for one title, or none of them."""
     if key in notes.read(batch, new=True):
         raise No("That was done already.")
-    taken = []
+    taken, busy = [], False
     try:
         for kind, *step in steps:
+            busy = False
             if kind == "move" and len(step) == 2:
                 place(step[0]), place(step[1])
                 note = ["move", *step]
@@ -158,22 +200,30 @@ def run(notes, batch, key, steps):
                     continue
                 s = os.stat(here)
                 note = ["drop", step[0], stat.S_IMODE(s.st_mode), s.st_uid, s.st_gid]
+            elif kind == "note" and len(step) == 2:
+                if os.path.lexists(place(step[0])):
+                    raise No("There already is a text file with the old names.")
+                note = ["note", *step]
             else:
                 raise No("Shelfgap can't do that.")
             notes.write(batch, key=key, step=note, at=int(time.time()))
             taken.append(note)
+            busy = True
             if kind == "move":
                 move(*step)
             elif kind == "make":
                 make(step[0])
+            elif kind == "note":
+                write(*step)
             else:
                 os.rmdir(place(step[0]))
     except (No, OSError) as e:
         why = _words(e)
         try:
-            if taken:
+            if busy:  # the last one was written down, but not taken
                 notes.write(batch, key=key, refused=True)
-                back(taken[:-1])
+                taken.pop()
+            back(taken)
         except (No, OSError) as e2:
             return {"ok": False, "error": why, "stuck": _words(e2)}
         notes.write(batch, key=key, undone=True)

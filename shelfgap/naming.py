@@ -20,6 +20,10 @@ SPECIALS = re.compile(r"^(?:specials|season[ ._-]*0+)$", re.I)
 SEASONLIKE = re.compile(r"^(?:season|series|staffel|saison|temporada|stagione|seizoen|s)[ ._-]*\d{1,4}(?!\w)|^specials?$|^extras?$|^(?:disc|disk|cd|dvd)[ ._-]*\d+$", re.I)
 PLAIN = re.compile(r"^\W*(?:(?:episode|folge|épisode|episodio|aflevering|part|chapter)\W*\d+|tb[ad]|\d+)?\W*$", re.I)
 PACK = re.compile(r"(?:s\d+(?:e\d+)*|seasons?|series|staffel|saison|temporada|stagione|seizoen|complete)$")  # a word that says which seasons are in a folder
+RESOLUTION = re.compile(r"(?<![a-z0-9])(?:\d{3,4}[pi]|4k)(?![a-z0-9])", re.I)
+SOURCE = re.compile(r"(?<![a-z0-9])(?:blu-?ray|b[rd]-?rip|web-?dl|web-?rip|hd-?rip|dvd-?rip|hdtv|remux|uhd)(?![a-z0-9])", re.I)
+LOOSER = re.compile(r"(?<![a-z0-9])(?:web|dvd|dv|hdr(?:10)?)(?![a-z0-9]|-?(?:dl|rip)(?![a-z0-9]))", re.I)  # only behind a resolution, because Charlotte's Web isn't one
+PRETTY = {"bluray": "BluRay", "brrip": "BRRip", "bdrip": "BDRip", "webdl": "WEB-DL", "webrip": "WEBRip", "hdrip": "HDRip", "dvdrip": "DVDRip"}
 PLACES = {"us", "uk", "au", "ca", "nz"}
 LONGEST = 200  # bytes in a name, to stay under the 255 that most drives allow
 
@@ -69,6 +73,21 @@ def _cut(text):
     while len(text.encode()) > LONGEST:
         text = text[:-1].rstrip()
     return text
+
+
+def quality(*names):
+    """What a name says about the quality, such as ["1080p", "BluRay"]. The first name that says something counts."""
+    for name in names:
+        size = RESOLUTION.search(name)
+        found = [*RESOLUTION.finditer(name), *SOURCE.finditer(name), *(LOOSER.finditer(name, size.end()) if size else ())]
+        words = [m[0].lower().replace("-", "") for m in sorted(found, key=lambda m: m.start())]
+        if words:
+            return list(dict.fromkeys(PRETTY.get(w) or (w if re.match(r"\d{3}", w) else w.upper()) for w in words))
+    return []
+
+
+def _bracket(words):
+    return f" [{' '.join(words)}]" if words else ""
 
 
 class _Free:
@@ -125,8 +144,8 @@ def _whole(folder, item, titles, shared):
     return False
 
 
-def movie(item, files, roots, free):
-    """[{path, want, level, why}] for each file of a movie."""
+def movie(item, files, roots, free, shared=(), keep_quality=False):
+    """[{path, want, level, why}] for each file of a movie. shared are the folders that other titles use too."""
     out, versions = [], {(f["entry"], f["version"]) for f in files}
     parts, marks = Counter((f["entry"], f["version"]) for f in files), Counter()
     for f in sorted(files, key=lambda f: (f["entry"], f["version"], f["path"])):
@@ -149,9 +168,11 @@ def movie(item, files, roots, free):
         if not level and (len(versions) > 1 or cut):  # these need a difference in their names, and have one
             extra, cut = "", re.sub(r"^\s*\(\d+\)", "", rest).rstrip() if rest else ""
         # A folder that only holds this movie is renamed with it. A movie without a folder of its own gets one.
-        base = own[:-1] if own and (_names(HOLDS.sub("", own[-1]).strip(), item) is not None or same_key(re.sub(r"[._]", " ", own[-1])).startswith(same_key(TAIL.sub("", item["title"])))) else own
+        group = own and "/".join(folders) in shared and not any(abs(int(y) - (item["year"] or 0)) <= 1 for y in re.findall(rf"(?<!\d){YEAR}(?!\d)", own[-1]))
+        base = own[:-1] if own and not group and (_names(HOLDS.sub("", own[-1]).strip(), item) is not None or same_key(re.sub(r"[._]", " ", own[-1])).startswith(same_key(TAIL.sub("", item["title"])))) else own
         keep = not level
-        want = free.take(folders[:top] + ([*own] if keep else [*base, name + (_tags(own[-1]) if own and base != own else "")]), stem if keep else _cut(name + tags) + extra + cut, ext)
+        said = [w for w in quality(stem, *own[-1:]) if not extra or not RESOLUTION.fullmatch(w)] if keep_quality else []
+        want = free.take(folders[:top] + ([*own] if keep else [*base, name + (_tags(own[-1]) if own and base != own else "")]), stem if keep else _cut(name + tags) + _bracket(said) + extra + cut, ext)
         out.append({"path": f["path"], "want": f["path"] if keep else "/".join(want), "level": level, "why": why})
     return out
 
@@ -160,7 +181,7 @@ def _sharp(resolution):
     return resolution + "p" if resolution.isdigit() else resolution.upper()
 
 
-def show(item, files, episodes, roots, free, titles=None, shared=()):
+def show(item, files, episodes, roots, free, titles=None, shared=(), keep_quality=False):
     """The same for the episodes of a show. episodes is {key: {season, number, title, aired}}. shared are the folders that other titles use too."""
     out, titles = [], titles or {}
     by_path, versions = defaultdict(list), defaultdict(set)
@@ -226,8 +247,10 @@ def show(item, files, episodes, roots, free, titles=None, shared=()):
         number = f"S{season:02d}E{numbers[0]:02d}" + (f"-E{numbers[-1]:02d}" if numbers[-1] != numbers[0] else "")
         called = [t for e in eps if not plain(t := titles.get((e["season"], e["number"])) if plain(e["title"]) else e["title"]) and t]
         new = _cut(f"{name} - {number}" + (f" - {clean(' & '.join(called))}" if called else "")) + _tags(stem)
-        if len(versions[first["entry"]]) > 1 and first["resolution"]:
-            new += f" [{_sharp(first['resolution'])}]"
+        said = quality(stem, *reversed(own)) if keep_quality else []
+        if len(versions[first["entry"]]) > 1 and first["resolution"] and not any(RESOLUTION.fullmatch(w) for w in said):
+            said = [_sharp(first["resolution"]), *said]
+        new += _bracket(said)
         if parts[mark] > 1 and len(rows) == 1:
             new += f" - pt{marks[mark]}"
         folder = [*folders[:top], *upper, mine if keep_mine else name + _tags(mine), *([seasons[0]] if keep_season else [f"Season {season:02d}"])]
@@ -237,8 +260,10 @@ def show(item, files, episodes, roots, free, titles=None, shared=()):
     return out
 
 
-def report(items, files, episodes, roots, fine=(), guides=None):
-    """[{key, state, why, files, off, sample}] for every title with a name that differs. state is worth, style or match."""
+def report(items, files, episodes, roots, fine=(), guides=None, keep_quality=False):
+    """[{key, state, why, files, off, sample}] for every title with a name that differs. state is worth, style or match.
+
+    keep_quality: new names end with what the old ones say about the quality, such as [1080p BluRay]."""
     by, eps, out, free = defaultdict(list), {e["key"]: e for e in episodes}, [], _Free()
     for f in files:
         by[f["item"]].append(f)
@@ -257,7 +282,7 @@ def report(items, files, episodes, roots, fine=(), guides=None):
         if "unmatched" in trouble or i["key"] not in fine and mistakes.doubt(i, sorted(paths)):
             out.append({"key": i["key"], "state": "match", "why": ["not matched" if "unmatched" in trouble else "maybe the wrong match"], "files": len(paths), "off": 0, "rows": []})
             continue
-        rows = movie(i, mine, roots, free) if i["type"] == "movie" else show(i, mine, eps, roots, free, (guides or {}).get(i["key"]), shared)
+        rows = movie(i, mine, roots, free, shared, keep_quality) if i["type"] == "movie" else show(i, mine, eps, roots, free, (guides or {}).get(i["key"]), shared, keep_quality)
         off = [r for r in rows if r["level"]]
         if off:
             state = "worth" if any(r["level"] == "worth" for r in off) else "style"

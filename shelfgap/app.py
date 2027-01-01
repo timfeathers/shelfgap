@@ -585,13 +585,19 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 names_state.update(stamp=stamp, rows={r["key"]: r for r in rows}, roots=roots)
             return names_state
 
-    def steps_for(keys):
-        """[{key, title, steps, files, left, error}]: what renaming these would do."""
+    def steps_for(keys, keep_quality=False, note=False):
+        """[{key, title, steps, files, left, error}]: what renaming these would do.
+
+        keep_quality: new names end with [1080p BluRay] if the old ones say so. note: leave a text file with the old names."""
         rows, files, items, out = name_report()["rows"], store.files(), {i["key"]: i for i in store.for_matching()}, []
         library, by = sorted({f["path"] for f in files}), {k: [] for k in keys}
         for f in files:
             if f["item"] in by:
                 by[f["item"]].append(f["path"])
+        if keep_quality:
+            guides = {k: {(e[0], e[1]): e[2] for e in json.loads(g["episodes"] or "[]")} for k, g in store.guides(True).items()}
+            rows = {r["key"]: r for r in naming.report([items[k] for k in keys if k in items], files, store.episodes(), names_state["roots"], store.fine(), guides, True)}
+        day = datetime.date.today().isoformat() if note else ""
         for k in keys:
             if k not in items or k not in rows:
                 continue
@@ -599,7 +605,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             t = {"key": k, "type": i["type"], "section": i["section"], "title": naming.titled(i["title"], i["year"]), "steps": [], "files": [], "left": [], "error": ""}
             mine = {p: None for p in by[k]} | {x["path"]: x["want"] for x in r["rows"]} | {p: p for p in r.get("fine", ())}
             try:
-                t.update(moving.plan(r["rows"], mine, library, names_state["roots"]))
+                t.update(moving.plan(r["rows"], mine, library, names_state["roots"], state=r["state"], note=day))
             except moving.Problem as e:
                 t["error"] = str(e)
             out.append(t)
@@ -612,20 +618,23 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     @app.post("/api/rename/plan")
     def plan_renames():
-        keys = ints(body().get("keys", []))[:moving.MOST]
+        d = body()
+        keys = ints(d.get("keys", []))[:max(moving.MOST.values())]
         return jsonify(titles=[{**{k: t[k] for k in ("key", "title", "error")}, "left": [shorter(p) for p in t["left"]],
-                                "files": [[shorter(a), shorter(b)] for a, b in t["files"]]} for t in steps_for(keys)])
+                                "files": [[shorter(a), shorter(b)] for a, b in t["files"]]} for t in steps_for(keys, bool(d.get("quality")), bool(d.get("note")))])
 
     @app.post("/api/rename")
     def rename():
-        keys = ints(body().get("keys", []))
-        if not 0 < len(keys) <= moving.MOST:
-            raise ValueError(f"Choose up to {moving.MOST} titles at a time.")
+        d = body()
+        keys = ints(d.get("keys", []))
+        most = moving.MOST["style" if all(name_report()["rows"].get(k, {}).get("state") == "style" for k in keys) else "worth"]
+        if not 0 < len(keys) <= most:
+            raise ValueError(f"Choose up to {most} titles at a time.")
         if state["running"] or guide_state["running"]:
             raise ValueError("Shelfgap is reading your library. Try again when that is done.")
         if moving.ready(name_report()["roots"])[0] != "on":
             raise ValueError("Renaming is turned off.")
-        todo = [t for t in steps_for(keys) if not t["error"]]
+        todo = [t for t in steps_for(keys, bool(d.get("quality")), bool(d.get("note"))) if not t["error"]]
         if not todo:
             raise ValueError("None of these can be renamed.")
         mover.start(mover.rename, todo)
@@ -653,7 +662,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         renaming = moving.ready(names_state["roots"])[0]
         guides = {k: json.loads(g["episodes"] or "[]") for k, g in store.guides(True).items()}
         return jsonify(reading=False, named=len(store.named()), guide=bool(store.get("guide_checked")), renaming=renaming, most=moving.MOST, renames=len(store.renames()),
-                       titles=[{**{k: v for k, v in r.items() if k not in ("rows", "fine")}, "now": shorter(r["rows"][0]["path"]) if r["rows"] else "", "want": shorter(r["rows"][0]["want"]) if r["rows"] else "", "can": len(moving.rows_to_move(r["rows"]))} for r in rows],
+                       titles=[{**{k: v for k, v in r.items() if k not in ("rows", "fine")}, "now": shorter(r["rows"][0]["path"]) if r["rows"] else "", "want": shorter(r["rows"][0]["want"]) if r["rows"] else "", "can": len(moving.rows_to_move(r["rows"], r["state"]))} for r in rows],
                        episodes=naming.nameless(store.shows(), store.episodes(), guides))
 
     @app.get("/api/naming/<int:key>")

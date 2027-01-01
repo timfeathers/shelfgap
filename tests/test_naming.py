@@ -86,6 +86,28 @@ def test_a_group_folder_with_the_name_of_a_show_stays():
     assert shows((101, "Some Showcase/" + path)) == [] and shows((101, "Some Show (1978)/" + path)) == []
 
 
+def test_the_quality():
+    for name, said in {"Heat.1995.1080p.BluRay.x264-GRP": "1080p BluRay", "Heat (1995) [2160p WEB-DL HDR]": "2160p WEB-DL HDR", "Heat 1995 4k uhd remux": "4K UHD REMUX", "Heat 1995 Blu-Ray": "BluRay",
+                       "Charlotte's Web (2006)": "", "Heat.1995.1080p.WEB.h264": "1080p WEB", "Heat 1920x1080": "", "Dvd Shop (1999)": ""}.items():
+        assert " ".join(naming.quality(name)) == said, name
+    assert naming.quality("heat", "Heat.720p.HDTV") == ["720p", "HDTV"]
+
+    def keep(kind, year, title, *files, res="1080"):
+        r = naming.report([item(1, title, year, kind)], [file(1, p, 1 if kind == "movie" else 101, v, res) for v, p in enumerate(files)], EPS, ROOTS, keep_quality=True)
+        want = [x["want"] for x in r[0]["rows"]]
+        again = [file(1, p, 1 if kind == "movie" else 101, v, res) for v, p in enumerate(want)]
+        assert naming.report([item(1, title, year, kind)], again, EPS, ROOTS) == [], want  # the new name is right by the guide
+        return [w.rpartition("/")[2] for w in want]
+    assert keep("movie", 1995, "Heat", "/m/Movies/Heat.1995.1080p.BluRay-GRP/heat.1995.mkv") == ["Heat (1995) [1080p BluRay].mkv"]
+    assert keep("movie", 1995, "Heat", "/m/Movies/Heat.1995.1080p.BluRay.mkv", "/m/Movies/Heat.1995.mkv") == ["Heat (1995) [BluRay] - 1080p.mkv", "Heat (1995) - 1080p.mkv"]
+    assert keep("show", 2005, "Some Show", "/m/TV/Some Show (2005)/Season 01/some.show.s01e01.720p.hdtv.mkv") == ["Some Show (2005) - S01E01 - Rose [720p HDTV].mkv"]
+
+
+def test_a_movie_in_a_folder_of_several():
+    r = naming.report([item(1, "Alien", 1979), item(2, "Aliens", 1986)], [file(1, "/m/Movies/Alien Collection/Alien.1979.mkv"), file(2, "/m/Movies/Alien Collection/Aliens.1986.mkv")], [], ROOTS)
+    assert [x["rows"][0]["want"] for x in r] == ["/m/Movies/Alien Collection/Alien (1979)/Alien (1979).mkv", "/m/Movies/Alien Collection/Aliens (1986)/Aliens (1986).mkv"]
+
+
 def test_nameless():
     one = lambda guide: [(e["key"], e["new"], e["sure"]) for s in naming.nameless([{"key": 1}], EPS, {1: guide}) for e in s["episodes"]]  # noqa: E731
     assert one([[1, 1, "Rose", ""], [1, 2, "The End", ""], [1, 3, "Third", ""]]) == [(103, "Third", True)]

@@ -121,7 +121,7 @@ function drawNaming(d) {
   const head = (...more) => h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, "File names"), h("p", { className: "soft" }, "How your files and folders are named, next to how ", guide, " has it. ", d.renaming === "on" ? "It only renames what you choose." : "Shelfgap only shows this.")), ...more);
   if (d.reading) return $("main").replaceChildren(head(), h("div", { className: "empty" }, h("h1", {}, "Still reading"), h("p", {}, "Shelfgap is reading the names of your files and episodes from Plex. Come back in a few minutes. If this stays, press Refresh library.")));
   const TABS = { worth: ["Worth fixing", "Plex can get these wrong, now or when it reads your library anew: the year, the season folder or the S01E01 is missing or says something else, or a show has a folder too many."],
-    style: ["Only style", "Plex reads these fine. They are only written in another way than the guide does it."],
+    style: ["Only style", "Plex reads these fine. They are only written in another way than the guide does it, so renaming them only makes them tidier."],
     match: ["Check the match first", "Plex may have taken these for something else, so a new name could be wrong too. Settle them under Titles to fix."],
     renamed: ["Renamed", "What Shelfgap gave another name, the last batch first. Putting a batch back gives its files their old names again."],
     episodes: ["Episodes without a name", d.guide ? "Plex only calls these something like Episode 5, and the episode guide of TVmaze has a name. This changes the name in Plex, not your files." : "This needs the episode guide. Run the check under Episodes first."] };
@@ -131,7 +131,7 @@ function drawNaming(d) {
   // Everything here goes by the chosen library: what is shown, the numbers on the tabs, and what gets renamed or filled in.
   const mine = (key) => S.byKey.has(key) && (!N.section || String(S.byKey.get(key).section) === N.section);
   const of = (tab) => (tab === "episodes" ? d.episodes.filter((s) => mine(s.show)) : d.titles.filter((t) => t.state === tab && mine(t.key)));
-  const batches = d.batches || [], can = (t) => d.renaming === "on" && N.tab === "worth" && t.can > 0;
+  const batches = d.batches || [], fixable = () => N.tab === "worth" || N.tab === "style", can = (t) => d.renaming === "on" && fixable() && t.can > 0;
   const size = (tab) => (tab === "renamed" ? batches.length : tab === "episodes" ? of(tab).reduce((n, s) => n + s.episodes.length, 0) : of(tab).length);
   if (!N.tab || !size(N.tab)) N.tab = Object.keys(TABS).find(size) || "worth";
   const visible = () => { const q = fold(N.q); if (N.tab === "renamed") return batches.filter((b) => b.titles.some((t) => fold(t.title).includes(q))); return of(N.tab).filter((t) => S.byKey.get(t.key ?? t.show).find.includes(q) || (t.now && fold(t.now).includes(q))).sort((a, b) => (N.sort === "library" && library(a.key ?? a.show) - library(b.key ?? b.show)) || byName.compare(S.byKey.get(a.key ?? a.show).title, S.byKey.get(b.key ?? b.show).title)); };
@@ -147,7 +147,7 @@ function drawNaming(d) {
     }
     if (N.tab === "renamed") return batchRow(t);
     if (!S.byKey.has(t.key)) return h("div", { className: "row" }); // it has another key now, and the page is about to be drawn again
-    return h("div", { className: "row" + (can(t) && N.picked.has(t.key) ? " on" : ""), "data-more": t.key }, d.renaming === "on" && N.tab === "worth" && h("label", {}, h("input", { type: "checkbox", disabled: !t.can, checked: N.picked.has(t.key), title: t.can ? "" : "Plex shows another number than the file. Fix that by hand.", "aria-label": `Rename ${name(t.key)}`, "data-f": "p" + t.key, onchange: (e) => { e.target.checked ? N.picked.add(t.key) : N.picked.delete(t.key); rows.paint(); sync(); } })), poster(t.key), h("div", { className: "what" }, opener(t.key, name(t.key)),
+    return h("div", { className: "row" + (can(t) && N.picked.has(t.key) ? " on" : ""), "data-more": t.key }, d.renaming === "on" && fixable() && h("label", {}, h("input", { type: "checkbox", disabled: !t.can, checked: N.picked.has(t.key), title: t.can ? "" : "Plex shows another number than the file. Fix that by hand.", "aria-label": `Rename ${name(t.key)}`, "data-f": "p" + t.key, onchange: (e) => { e.target.checked ? N.picked.add(t.key) : N.picked.delete(t.key); rows.paint(); sync(); } })), poster(t.key), h("div", { className: "what" }, opener(t.key, name(t.key)),
       h("div", { className: "s", title: t.now }, [many && S.sections[library(t.key)]?.title, cap(t.why.join(", ")), t.state !== "match" && (S.byKey.get(t.key).type === "show" ? `${t.off.toLocaleString()} of ${plural(t.files, "file")}` : t.want)].filter(Boolean).join(" · "))),
       t.state !== "match" && h("button", { "data-f": "n" + t.key, onclick: () => showNames(t) }, "Names"));
   });
@@ -172,27 +172,30 @@ function drawNaming(d) {
     await api(`/api/rename/${b.id}/${what}`, "POST", {}); followRenames();
   });
   const preview = () => attempt(async () => {
-    const keys = pickedNow(), p = (await api("/api/rename/plan", "POST", { keys }, "Working out the new names…")).titles, good = p.filter((t) => !t.error), files = good.reduce((n, t) => n + t.files.length, 0);
+    const keys = pickedNow(), how = { quality: kept("rename-quality", true), note: kept("rename-note", false) };
+    const choice = (field, text, more) => h("label", { className: "check" }, h("input", { type: "checkbox", checked: how[field], onchange: (e) => { localStorage.setItem("rename-" + field, JSON.stringify(e.target.checked)); preview(); } }), h("span", {}, text, " ", h("span", { className: "soft" }, more)));
+    const p = (await api("/api/rename/plan", "POST", { keys, ...how }, "Working out the new names…")).titles, good = p.filter((t) => !t.error), files = good.reduce((n, t) => n + t.files.length, 0);
     dialog(h("div", { className: "stack" }, h("h2", {}, `Rename ${plural(files, "file")} of ${plural(good.length, "title")}?`),
       h("p", { className: "soft" }, "Subtitles and pictures that belong to them go along. You can put a batch back under Renamed. Other programs that use these files, such as a torrent program, won't find them under the new names."),
+      h("div", { className: "stack" }, choice("quality", "Keep the quality in the names.", "Only what the old name says, such as [1080p BluRay]."), choice("note", "Leave a text file with the old names.", "Each folder gets Old names.txt. Putting the batch back takes it away again.")),
       h("div", { className: "choices" }, ...p.map((t) => h("section", {}, h("h3", {}, t.title), t.error && h("p", { className: "warn" }, `This one is skipped. ${t.error}`),
         ...t.files.slice(0, 100).map(([a, b]) => h("div", { className: "pair" }, h("div", { className: "soft" }, a), h("div", {}, b))), t.files.length > 100 && h("p", { className: "soft" }, `And ${plural(t.files.length - 100, "file")} more.`),
         ...t.left.map((f) => h("p", { className: "soft" }, `Some other files stay in ${f}.`))))),
-      h("div", { className: "buttons" }, h("button", { onclick: closeDialog }, "Cancel"), h("button", { className: "primary", disabled: !good.length, onclick: () => attempt(async () => { await api("/api/rename", "POST", { keys: good.map((t) => t.key) }); N.picked.clear(); closeDialog(); followRenames(); }) }, `Rename ${plural(good.length, "title")}`)))).classList.add("more");
+      h("div", { className: "buttons" }, h("button", { onclick: closeDialog }, "Cancel"), h("button", { className: "primary", disabled: !good.length, onclick: () => attempt(async () => { await api("/api/rename", "POST", { keys: good.map((t) => t.key), ...how }); N.picked.clear(); closeDialog(); followRenames(); }) }, `Rename ${plural(good.length, "title")}`)))).classList.add("more");
   });
-  const how = () => listed("Turn on renaming", [h("p", {}, d.renaming === "read" ? "The add-on for renaming is on, but it can only read your drives. Check that they aren't mounted read-only." : "Shelfgap itself can only read your drives. Renaming needs a small add-on that is allowed to change names there. It can't delete or overwrite anything."),
+  const how = () => listed("Turn on renaming", [h("p", {}, d.renaming === "read" ? "The add-on for renaming is on, but it can only read your drives. Check that they aren't mounted read-only." : "Shelfgap itself can only read your drives. Renaming needs a small add-on that is allowed to change names there. It can't delete or overwrite your files."),
     d.renaming === "off" && h("p", {}, "On your server, open the file .env in Shelfgap's folder. Add rename to the line COMPOSE_PROFILES, for example:"), d.renaming === "off" && h("pre", {}, "COMPOSE_PROFILES=health,rename"), d.renaming === "off" && h("p", {}, "Then run this there, and reload this page:"), d.renaming === "off" && h("pre", {}, "docker compose up -d")].filter(Boolean));
-  const pickedNow = () => of("worth").filter((t) => t.can && N.picked.has(t.key)).map((t) => t.key);
+  const most = () => d.most[N.tab], pickedNow = () => of(N.tab).filter((t) => t.can && N.picked.has(t.key)).map((t) => t.key);
   const tabs = h("div", { className: "tabs" }), note = h("p", { className: "soft" }), foot = h("div", { className: "bar picked" });
   const empty = h("div", { className: "empty" }, h("h1", {}, "Nothing here"), h("p", {}, "Nothing in this group."));
   const go = h("button", { className: "primary", onclick: () => fill() }), undo = d.named > 0 && h("button", { onclick: () => unfill() }, `Put ${plural(d.named, "old name")} back`);
   const chosen = () => of("episodes").filter((s) => s.use).flatMap((s) => s.episodes.map((e) => e.key));
   const look = h("button", { className: "primary", onclick: preview }), turnOn = h("button", { onclick: how }, "How to turn on renaming");
   const sync = () => {
-    if (N.tab === "worth") {
+    if (fixable()) {
       const n = pickedNow().length, shown = visible().filter((t) => t.can);
-      look.textContent = n > d.most ? `Choose up to ${d.most} at a time` : `Preview ${plural(n, "title")}`; look.disabled = !n || n > d.most;
-      all.textContent = shown.length > d.most ? `Select the first ${d.most}` : "Select all"; all.disabled = !shown.length; none.disabled = !n;
+      look.textContent = n > most() ? `Choose up to ${most()} at a time` : `Preview ${plural(n, "title")}`; look.disabled = !n || n > most();
+      all.textContent = shown.length > most() ? `Select the first ${most()}` : "Select all"; all.disabled = !shown.length; none.disabled = !n;
       return;
     }
     all.textContent = "Select all"; const n = chosen().length; go.textContent = `Fill in ${plural(n, "name")} in Plex`; go.disabled = !n;
@@ -200,7 +203,7 @@ function drawNaming(d) {
     all.disabled = shown.every((s) => s.use); none.disabled = !shown.some((s) => s.use);
   };
   // Only the shows in sight, so a search narrows it.
-  const mark = (use) => { if (N.tab === "worth") { N.picked.clear(); if (use) for (const t of visible().filter((x) => x.can).slice(0, d.most)) N.picked.add(t.key); } else for (const s of visible()) s.use = use; rows.paint(); sync(); };
+  const mark = (use) => { if (fixable()) { N.picked.clear(); if (use) for (const t of visible().filter((x) => x.can).slice(0, most())) N.picked.add(t.key); } else for (const s of visible()) s.use = use; rows.paint(); sync(); };
   const all = h("button", { onclick: () => mark(true) }, "Select all"), none = h("button", { onclick: () => mark(false) }, "Select none");
   const fill = async () => {
     const keys = chosen(), doubt = of("episodes").filter((s) => s.use).flatMap((s) => s.episodes).filter((e) => !e.sure).length;
@@ -218,8 +221,8 @@ function drawNaming(d) {
     const data = visible();
     tabs.replaceChildren(...Object.entries(TABS).filter(([k]) => k !== "renamed" || batches.length).map(([k, [text]]) => h("button", { "aria-pressed": String(N.tab === k), onclick: () => { N.tab = k; draw(); } }, `${text} ${size(k).toLocaleString()}`)));
     for (const s of picks) s.hidden = N.tab === "renamed"; // a batch can hold titles from several libraries
-    note.textContent = TABS[N.tab][1]; empty.hidden = data.length > 0; rows.el.hidden = !data.length; foot.hidden = !(N.tab === "episodes" ? data.length || undo : N.tab === "worth" && size("worth"));
-    const on = d.renaming === "on"; foot.replaceChildren(...(N.tab === "worth" ? (on ? [all, none, h("span", { className: "grow" }), look] : [h("span", { className: "grow" }), turnOn]) : [all, none, undo, h("span", { className: "grow" }), go]).filter(Boolean));
+    note.textContent = TABS[N.tab][1]; empty.hidden = data.length > 0; rows.el.hidden = !data.length; foot.hidden = !(N.tab === "episodes" ? data.length || undo : fixable() && size(N.tab));
+    const on = d.renaming === "on"; foot.replaceChildren(...(fixable() ? (on ? [all, none, h("span", { className: "grow" }), look] : [h("span", { className: "grow" }), turnOn]) : [all, none, undo, h("span", { className: "grow" }), go]).filter(Boolean));
     rows.set(data, 0); sync();
   };
   $("main").replaceChildren(head(), h("div", { className: "bar" }, tabs, h("input", { type: "search", value: N.q, placeholder: "Find a title or file", "aria-label": "Find a title or file", oninput: (e) => { N.q = e.target.value; draw(); } }), ...picks, viewBar(() => rows)), h("div", { className: "bar tools" }, note), rows.el, empty, foot);

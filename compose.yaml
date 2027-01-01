@@ -49,7 +49,7 @@ services:
       - shelfgap-health:/health
 
   # Optional: gives files and folders another name when you ask for it. COMPOSE_PROFILES=rename turns it on.
-  # Only this container can change your drives. It can rename, but not delete or overwrite, and it has no network.
+  # Only this container can change your drives. It can rename, but not delete or overwrite your files, and it has no network.
   rename:
     profiles: [rename]
     image: ghcr.io/timfeathers/shelfgap:${VERSION:-latest}

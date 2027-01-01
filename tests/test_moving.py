@@ -30,18 +30,19 @@ def disk(tmp_path, monkeypatch):
                 with open(self.root + p, "w") as f:
                     f.write(p)  # so every file can be told by what is in it
 
-        def plan(self, item, files, episodes=(), library=()):
+        def plan(self, item, files, episodes=(), library=(), note=""):
             rows = [{"item": 1, "entry": n if item["type"] == "movie" else e["key"], "version": 0, "path": p, "resolution": "1080"} for n, (p, e) in enumerate(zip(files, episodes or [None] * len(files)))]
             report = naming.report([{"key": 1, "original": "", "trouble": "", **item}], rows, episodes, ["/m/films", "/m/tv"])
             r = report[0]
             mine = {p: None for p in files} | {x["path"]: x["want"] for x in r["rows"]} | {p: p for p in r["fine"]}
-            return moving.plan(r["rows"], mine, sorted([*files, *library]), ["/m/films", "/m/tv"], self.root)
+            return moving.plan(r["rows"], mine, sorted([*files, *library]), ["/m/films", "/m/tv"], self.root, r["state"], note)
 
         def run(self, plan, batch=1):
             before = tree(self.root)
             assert renamer.run(notes, batch, 1, plan["steps"]) == {"ok": True}
             after = tree(self.root)
-            assert sorted(before[0].values()) == sorted(after[0].values())  # nothing is lost
+            texts = [s[2] for s in plan["steps"] if s[0] == "note"]
+            assert sorted([*before[0].values(), *texts]) == sorted(after[0].values())  # nothing is lost
             for old, new in plan["files"]:
                 assert after[0][new] == old
             assert renamer.undo(notes, batch, 1) == {"ok": True} and tree(self.root) == before
@@ -139,6 +140,38 @@ def test_a_folder_around_it_that_holds_another_show_stays(disk):
     plan = disk.plan(SHOW, old, eps((1, 1, "Lamp")), library=[other])
     files, _ = disk.run(plan)
     assert set(files) == {sorted(GOOD)[0], other, f"{pack}/Night Harbour (2005)/poster.jpg"} and plan["left"] == [f"{pack}/Night Harbour (2005)"]
+
+
+def test_only_style_with_a_note_of_the_old_names(disk):
+    top = "/m/tv/Night Harbour (2005)"
+    old = [f"{top}/Season 01/night.harbour.s01e01.720p.mkv", f"{top}/Season 02/night.harbour.s02e01.720p.mkv"]
+    disk.put(*old, f"{top}/Old names.txt")
+    plan = disk.plan(SHOW, old, eps((1, 1, "Lamp"), (2, 1, "Rope")), note="2027-01-01")
+    files, _ = disk.run(plan)
+    assert GOOD <= set(files) and files[f"{top}/Old names.txt"] == f"{top}/Old names.txt"  # the one that was there is left alone
+    assert files[f"{top}/Old names 2.txt"] == ("Shelfgap gave these files other names on 2027-01-01.\n"
+                                               "\nNow: Season 01/Night Harbour (2005) - S01E01 - Lamp.mkv\nWas: Night Harbour (2005)/Season 01/night.harbour.s01e01.720p.mkv\n"
+                                               "\nNow: Season 02/Night Harbour (2005) - S02E01 - Rope.mkv\nWas: Night Harbour (2005)/Season 02/night.harbour.s02e01.720p.mkv\n")
+
+
+def test_the_note_of_a_movie(disk):
+    disk.put("/m/films/Heat.1995.1080p.mkv")
+    files, _ = disk.run(disk.plan(FILM, ["/m/films/Heat.1995.1080p.mkv"], note="2027-01-01"))
+    assert set(files) == {"/m/films/Heat (1995)/Heat (1995).mkv", "/m/films/Heat (1995)/Old names.txt"}
+    # A note that someone changed is theirs, and stays
+    plan = disk.plan(FILM, ["/m/films/Heat.1995.1080p.mkv"], note="2027-01-01")
+    assert renamer.run(disk.notes, 7, 1, plan["steps"])["ok"]
+    with open(disk.root + "/m/films/Heat (1995)/Old names.txt", "a") as f:
+        f.write("mine")
+    assert renamer.undo(disk.notes, 7, 1)["ok"] and set(tree(disk.root)[0]) == {"/m/films/Heat.1995.1080p.mkv", "/m/films/Heat (1995)/Old names.txt"}
+
+
+def test_the_add_on_only_writes_and_removes_its_own_note(disk):
+    disk.put("/m/films/a/heat.mkv", "/m/films/a/Old names.txt")
+    before = tree(disk.root)
+    for n, step in enumerate((["note", "/m/films/a/b.txt", "x"], ["note", "/m/films/a/heat.mkv", "x"], ["note", "/m/films/a/Old names.txt", "x"], ["note", "/m/films/../Old names.txt", "x"], ["note", "/m/films/a/Old names 2.txt", 5])):
+        r = renamer.run(disk.notes, 20 + n, 1, [["make", "/m/films/b"], step])
+        assert not r["ok"] and "stuck" not in r and tree(disk.root) == before, step
 
 
 def test_nothing_is_overwritten(disk):

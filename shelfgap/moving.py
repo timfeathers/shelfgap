@@ -18,10 +18,11 @@ from .naming import SEASONLIKE
 from .plex import PlexError
 
 SOCKET = os.path.join(os.environ.get("RENAME_DIR", "/rename"), "socket")
-MOST = 25          # titles in one batch
+MOST = {"worth": 25, "style": 100}  # titles in one batch
 WAIT = 900         # seconds for Plex to find everything again
 VIDEO = set(".3g2 .3gp .asf .avi .divx .dv .flv .iso .m2ts .m4v .mk3d .mkv .mov .mp4 .mpeg .mpg .mts .ogm .ogv .rmvb .ts .vob .webm .wmv".split())
 EXTRA = re.compile(r"-(?:trailer|sample|behindthescenes|deleted|featurette|interview|scene|short|other)(?:-?\d+)?$", re.I)
+NOTE = "Old names"  # the text file, which renamer.py knows too
 BY_HAND = "another number than Plex shows"  # Plex or the file is wrong, and a new name would settle it blindly
 
 
@@ -110,16 +111,17 @@ def _top(path, roots):
     return max((r.rstrip("/") for r in roots if path.startswith(r.rstrip("/") + "/")), key=len, default=None)
 
 
-def rows_to_move(rows):
-    return [r for r in rows if r["level"] == "worth" and BY_HAND not in r["why"]]
+def rows_to_move(rows, state="worth"):
+    """state is what the title is listed under. The style of a title that is worth fixing can follow later."""
+    return [r for r in rows if r["level"] == state and BY_HAND not in r["why"]]
 
 
-def plan(rows, mine, library, roots, root=None):
+def plan(rows, mine, library, roots, root=None, state="worth", note=""):
     """The steps for one title.
 
     rows: what naming says about it. mine: {path: what naming wants, or None if it says nothing} for all its files.
-    library: all paths in Plex, sorted. Returns {steps, files: [[old, new]], left: [folders that keep something]}."""
-    todo = {r["path"]: r["want"] for r in rows_to_move(rows)}
+    library: all paths in Plex, sorted. note: the day, to leave a text file with the old names. Returns {steps, files: [[old, new]], left: [folders that keep something]}."""
+    todo = {r["path"]: r["want"] for r in rows_to_move(rows, state)}
     if not todo:
         raise Problem("Nothing here can be renamed.")
     tops = {_top(p, roots) for p in todo}
@@ -190,7 +192,25 @@ def plan(rows, mine, library, roots, root=None):
                 break
             disk.drop(inner)
             inner = inner.rpartition("/")[0]
-    return {"steps": disk.steps, "files": [[p, now[p]] for p in sorted(mine) if now[p] != p], "left": left}
+    files = [[p, now[p]] for p in sorted(mine) if now[p] != p]
+    if note:
+        places = defaultdict(list)
+        for old, new in files:
+            folder = new.rpartition("/")[0]
+            up, _, name = folder.rpartition("/")
+            top = _top(new, roots)
+            places[up if SEASONLIKE.match(name) and up != top else folder].append((old, new))
+        for folder, pairs in sorted(places.items()):
+            if folder == _top(folder + "/x", roots):  # not in the folder of the whole library
+                continue
+            n, name = 1, NOTE + ".txt"
+            while disk.exists(f"{folder}/{name}"):
+                n += 1
+                name = f"{NOTE} {n}.txt"
+            text = f"Shelfgap gave these files other names on {note}.\n" + "".join(f"\nNow: {new[len(folder) + 1:]}\nWas: {old[len(_top(old, roots)) + 1:]}\n" for old, new in pairs)
+            disk.names(folder)[name] = None
+            disk.steps.append(["note", f"{folder}/{name}", text])
+    return {"steps": disk.steps, "files": files, "left": left}
 
 
 def _video(name):

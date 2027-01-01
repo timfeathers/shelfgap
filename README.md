@@ -97,13 +97,17 @@ reads fine.
 
 Shelfgap can only read your drives, so at first it only shows this. To let it rename, turn on an optional add-on in a second
 container: put `COMPOSE_PROFILES=rename` in `.env` (or `health,rename` for both add-ons) and run `docker compose up -d`. The
-add-on can rename files and folders, make folders, and remove empty ones. It can't delete or overwrite a file, and it has no
-network access. The app itself still only reads.
+add-on can rename files and folders, make folders, remove empty ones, and write a text file with old names. It can't overwrite a
+file, or delete one other than that text file, and it has no network access. The app itself still only reads.
 
-Then tick titles under **Worth fixing**, up to 25 at a time, and press **Preview**. It lists every file with its new name, and
+Then tick titles under **Worth fixing**, up to 25 at a time, or under **Only style**, up to 100, and press **Preview**. It lists every file with its new name, and
 nothing changes until you confirm. Subtitles and pictures go along. Plex then reads the new names, and Shelfgap puts back what
 Plex forgets about a show whose folder changed, such as its collections, poster and settings. **Put back**, under **Renamed**,
 gives a batch its old names again.
+
+The preview has two choices. **Keep the quality in the names** ends them with what the old ones say, such as `[1080p BluRay]`.
+**Leave a text file with the old names** puts `Old names.txt` in the folder of each movie or show. **Put back** removes it
+again, unless you changed it.
 
 Start with one or two titles. Shelfgap leaves a file alone if its number differs from what Plex shows, because it can't know
 which of the two is right. Other programs that use the files, such as a torrent program, won't find them under the new names.
