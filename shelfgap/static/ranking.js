@@ -3,7 +3,7 @@
 const LEAN = { even: "Balanced", many: "Favor being on many lists", high: "Favor high places" };
 const R = { data: null, tab: "all", have: "", lean: "even", q: "", take: 100, at: 0, folder: null, off: new Set((() => { try { return JSON.parse(localStorage.getItem("sources-off")) || []; } catch { return []; } })()) };
 const onDay = (at) => (at ? new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "");
-const loadCharts = async () => { const d = await api("/api/charts"); S.charts = d.charts; S.folders = d.folders; };
+const loadCharts = async () => { const d = await api("/api/charts"); S.charts = d.charts; S.folders = d.folders; S.placed = d.placed; };
 const chartsOf = (l) => S.charts.filter((c) => c.lists.some((x) => same(x, l)));
 const chartName = (c) => (c.link ? h("a", { href: c.link, target: "_blank", rel: "noopener noreferrer" }, c.name) : c.name);
 const chartFacts = (c) => [plural(c.count, "title"), c.ranked ? "in order" : "no order", c.at ? `imported ${onDay(c.at)}` : "imported before sources were kept apart"];
@@ -55,7 +55,7 @@ async function showRanking() {
 /** Titles that only one list has, the ones it puts highest first. */
 const oddOnes = (d) => d.titles.filter((t) => t.places.length === 1).sort((a, b) => (a.places[0][1] || 9999) - (b.places[0][1] || 9999) || (b.rating || 0) - (a.rating || 0) || a.place - b.place);
 /** Which lists to combine: all of them, or those in one folder. */
-const fromFolder = () => folders().length > 0 && h("select", { "aria-label": "Which lists", onchange: (e) => { R.folder = e.target.selectedIndex ? e.target.value : null; R.at = 0; showRanking(); } }, h("option", { value: "" }, "All kept lists"), folders().map((f) => h("option", { value: f, selected: R.folder === f }, f)));
+const fromFolder = () => keptFolders().length > 0 && h("select", { "aria-label": "Which lists", onchange: (e) => { R.folder = e.target.selectedIndex ? e.target.value : null; R.at = 0; showRanking(); } }, h("option", { value: "" }, "All kept lists"), keptFolders().map((f) => h("option", { value: f, selected: R.folder === f }, f)));
 function drawRanking() {
   const d = R.data, total = d.charts.length, odd = R.tab === "odd", next = R.tab === "next", unseen = d.titles.filter((t) => S.byKey.get(t.key) && !S.byKey.get(t.key).watched), name = (id) => d.by.get(id).name;
   const visible = () => { const q = fold(R.q); return (odd ? oddOnes(d) : next ? unseen : d.titles).filter((t) => (next || !R.have || (R.have === "mine") === !!t.key) && (!q || (" " + fold(t.title)).includes(" " + q))); };

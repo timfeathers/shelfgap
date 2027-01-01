@@ -243,9 +243,10 @@ def test_short_names_of_folders(c):
     c("POST", "/api/folders/code", {"folder": "Nowhere", "code": "N"}, 400)
     c("POST", "/api/folders/code", {"folder": "Other", "code": "far too long to read"}, 400)
     got = c("GET", "/api/charts")
-    assert got["folders"] == {"Corner Cinema": {"code": "CC", "old": [], "undo": 0}}
-    c("POST", "/api/charts/move", {"charts": [x["id"] for x in got["charts"] if x["folder"] == "Corner Cinema"], "folder": "Corner"})
-    assert c("GET", "/api/charts")["folders"] == {"Corner": {"code": "CC", "old": ["Corner Cinema"], "undo": 0}}
+    assert got["folders"] == {"Corner Cinema": {"code": "CC", "old": [], "undo": 0}, "Other": {"code": None, "old": [], "undo": 0}}
+    c("POST", "/api/folders/name", {"folder": "Corner Cinema", "to": "other"}, 400)
+    c("POST", "/api/folders/name", {"folder": "Corner Cinema", "to": "Corner"})
+    assert c("GET", "/api/charts")["folders"]["Corner"] == {"code": "CC", "old": ["Corner Cinema"], "undo": 0}
 
 
 def test_the_reasons_are_the_same_in_the_readme():
@@ -253,3 +254,32 @@ def test_the_reasons_are_the_same_in_the_readme():
     words = lambda text: " ".join(text.split())  # noqa: E731
     readme, found = words((here / "README.md").read_text()), re.findall(r'^  \w+: \["(.*?)", "(.*?)"\],$', (here / "shelfgap/static/why.js").read_text(), re.M)
     assert len(found) >= 5 and all(f"### {title} {text}" in readme for title, text in found)
+
+
+def test_your_own_folders(c):
+    c("POST", "/api/folders", {"folder": " Rainy  days "}, 201)
+    c("POST", "/api/folders", {"folder": "rainy days"}, 400)
+    c("POST", "/api/folders", {"folder": ""}, 400)
+    chart = c("POST", "/api/charts", {"name": "Ada", "folder": "Critics", "rows": [{"title": "Lost River"}], "list": {"kind": "playlist", "key": 5}})["id"]
+    lists = [{"kind": "playlist", "key": 5}, {"kind": "collection", "key": 6}]
+    assert c("POST", "/api/folders/place", {"lists": lists, "folder": "rainy days"})["folder"] == "Rainy days"
+    c("POST", "/api/folders/place", {"lists": [{"kind": "movie", "key": 6}], "folder": "x"}, 400)
+    now = lambda: (lambda d: (set(d["folders"]), d["placed"]))(c("GET", "/api/charts"))  # noqa: E731
+    assert now() == ({"Critics", "Rainy days"}, {"playlist/5": "Rainy days", "collection/6": "Rainy days"})
+    c("POST", "/api/folders/name", {"folder": "Rainy days", "to": "rainy Days"})  # only the capitals
+    c("POST", "/api/folders/place", {"lists": lists[:1], "folder": "Critics"})  # follows its kept list again
+    assert now() == ({"Critics", "rainy Days"}, {"collection/6": "rainy Days"})
+    c("POST", "/api/folders/place", {"lists": lists[:1], "folder": ""})
+    assert now()[1]["playlist/5"] == ""
+    c("POST", "/api/folders/place", {"lists": lists[:1], "folder": "Critics"})
+    c("POST", "/api/folders/drop", {"folder": "rainy Days"})
+    assert now() == ({"Critics"}, {})
+    c("POST", "/api/folders/drop", {"folder": "rainy Days"}, 400)
+    c("POST", "/api/folders/restore", {})
+    assert now() == ({"Critics", "rainy Days"}, {"collection/6": "rainy Days"})
+    c("POST", "/api/folders/restore", {}, 400)
+    c("POST", "/api/folders/drop", {"folder": "Critics"})
+    assert c("GET", "/api/charts")["charts"][0]["folder"] == ""
+    c("POST", "/api/folders/restore", {})
+    c("POST", "/api/charts/drop", {"charts": [chart]})  # the playlist stays where it was
+    assert now() == ({"Critics", "rainy Days"}, {"collection/6": "rainy Days", "playlist/5": "Critics"})

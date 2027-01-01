@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const S = {
   items: [], byKey: new Map(), sections: [], lists: [], tag: 0,
   view: { name: "library" }, target: null, targetKeys: new Set(),
-  picked: new Map(), lastPicked: null, open: null, libAt: 0, imported: null, saved: [], charts: [], folders: {},
+  picked: new Map(), lastPicked: null, open: null, libAt: 0, imported: null, saved: [], charts: [], folders: {}, placed: {},
   f: plainFilters(), person: null,
 };
 
@@ -270,11 +270,12 @@ function drawSide() {
     h("button", { className: "pin", "aria-pressed": String(l.pinned), "aria-label": `${l.pinned ? "Unpin" : "Pin"} ${l.title}`, title: l.pinned ? "Unpin" : "Pin to the top", "data-f": `${g.id}/pin/${l.kind}/${l.key}`,
       onclick: () => attempt(async () => { await api(path(l) + "/pin", "POST", { pinned: !l.pinned }); l.pinned = !l.pinned; drawSide(); }) }, icon("pin")));
   // Lists made from kept lists in a folder stand behind one line with its name.
-  const shelf = (g, lists) => (q || g.id === "pins" ? lists.map((l) => row(l, g)) : byFolder(lists).flatMap(([f, some]) => {
+  const shelf = (g, lists) => (q || g.id === "pins" ? lists.map((l) => row(l, g)) : [...byFolder(lists), ...(g.id === "playlists" ? bareFolders() : [])].flatMap(([f, some]) => {
     if (!f) return some.map((l) => row(l, g));
     const id = `open:${g.id}:${f}`, open = folded.has(id), ready = some.filter((l) => savedFor(l)?.ready > 0).length, here = !open && some.some((l) => same(l, S.view));
     return [h("div", { className: "list" + (here ? " here" : ""), style: g.hue == null ? "" : `--h:${g.hue}` }, h("button", { className: "open", "aria-expanded": String(open), "data-f": id, title: f, onclick: () => { setFolded(id, !open); drawSide(); } },
-      h("span", { className: "chev", "aria-hidden": "true" }), h("span", { className: "name" }, `📁 ${f}`), !open && ready > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${ready} ready`), h("span", { className: "n" }, some.length.toLocaleString()))),
+      h("span", { className: "chev", "aria-hidden": "true" }), h("span", { className: "name" }, `📁 ${f}`), !open && ready > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${ready} ready`), h("span", { className: "n" }, some.length.toLocaleString())),
+      h("button", { className: "pin", "aria-label": `Edit the folder ${f}`, title: "Edit folder", "data-f": "edit" + id, onclick: () => editFolder(f) }, icon("sliders"))),
     ...(open ? some.map((l) => row(l, g, f)) : [])];
   }));
   let hits = 0;
@@ -286,7 +287,7 @@ function drawSide() {
     return [h("section", { className: "group", style: g.hue == null ? "" : `--h:${g.hue}` },
       h("h3", {}, head(g.id, open, icon(g.icon), h("span", { className: "name" }, g.title, g.what && h("span", { className: "sr" }, ` ${g.what.toLowerCase()}`)),
         !open && waiting > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${waiting} ready`), h("span", { className: "n" }, q ? `${lists.length} of ${g.lists.length}` : g.lists.length.toLocaleString()))),
-      open && (lists.length ? shelf(g, lists) : h("p", { className: "soft" }, "None yet. Use New to make one.")))];
+      open && (lists.length || (!q && g.id === "playlists" && bareFolders().length) ? shelf(g, lists) : h("p", { className: "soft" }, "None yet. Use New to make one.")))];
   });
   // The heading between playlists and the libraries' collections.
   const at = q ? parts.findIndex((p, n) => full.filter((g) => g.id !== "pins" && g.lists.some((l) => fold(l.title).includes(q)))[n]?.id[0] === "c") : full.findIndex((g) => g.id[0] === "c");
@@ -304,7 +305,7 @@ function drawSide() {
   const ids = full.map((g) => g.id), anyOpen = ids.some((id) => !folded.has(id));
   $("side-fold").textContent = anyOpen ? "Fold all" : "Unfold all"; $("side-fold").disabled = !!q;
   $("side-fold").onclick = () => { for (const id of ids) setFolded(id, anyOpen); for (const id of [...folded]) if (anyOpen && id.startsWith("open:")) setFolded(id, false); drawSide(); };
-  let tool = false;
+  let tool = false; $("side-folders").setAttribute("aria-pressed", String(S.view.name === "folders"));
   for (const b of document.querySelectorAll("#settings-menu [data-tool]")) S.view.name === b.dataset.tool ? (tool = true, b.setAttribute("aria-current", "page")) : b.removeAttribute("aria-current");
   $("settings").classList.toggle("on", tool);
   for (const n of ["library", "import", "missing", "wanted", "trash"]) S.view.name === n ? $("nav-" + n).setAttribute("aria-current", "page") : $("nav-" + n).removeAttribute("aria-current");
@@ -452,7 +453,7 @@ function newList(items = [], name = "") {
   const title = h("input", { value: name, required: true, maxLength: 200 });
   const kind = h("select", {}, h("option", { value: "playlist" }, "Playlist"),
     ...S.sections.filter((s) => canCollect && (!items.length || s.id === sections[0])).map((s) => h("option", { value: s.id }, `Collection in ${s.title}`)));
-  const summary = h("textarea", { rows: 2 });
+  const summary = h("textarea", { rows: 2 }), folder = folderInput("", () => {});
   const error = h("p", { className: "error", role: "alert" });
   const save = h("button", { className: "primary" }, "Create");
   dialog(h("form", { onsubmit: async (e) => {
@@ -465,13 +466,14 @@ function newList(items = [], name = "") {
     save.disabled = true; error.textContent = "";
     try {
       const r = await api("/api/lists", "POST", { ...list, title: title.value, summary: summary.value.trim(), items: items.map((i) => i.key) }, `Creating ${title.value.trim()}…`);
+      if (folder.value.trim()) await api("/api/folders/place", "POST", { lists: [{ kind: list.kind, key: r.key }], folder: folder.value });
       closeDialog(); S.picked.clear(); await loadLists();
       const made = S.lists.find((l) => l.kind === list.kind && l.key === r.key) || { ...list, key: r.key, title: title.value };
       await openList(made);
       toast(`Created ${made.title}${r.added ? ` with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}` : ""}.`);
     } catch (err) { error.textContent = err.message; save.disabled = false; }
   } }, h("h2", {}, items.length ? `New list from ${plural(items.length, "title")}` : "New list"),
-  h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Description, if you want one", summary),
+  h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Folder, only in Shelfgap", folder), folderNames(), h("label", { className: "field" }, "Description, if you want one", summary),
   !canCollect && h("p", { className: "soft" }, "Collections hold titles from one library, so this selection can only be a playlist."),
   error, h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), save)));
   title.focus();
@@ -665,14 +667,14 @@ async function removeRows(entries) {
   if (same(l, S.view)) await openList(l, true);
 }
 function editList(l, credit) {
-  const title = h("input", { value: l.title, required: true, maxLength: 200 }), summary = h("textarea", { rows: 4, value: l.summary });
+  const title = h("input", { value: l.title, required: true, maxLength: 200 }), summary = h("textarea", { rows: 4, value: l.summary }), was = folderFor(l), folder = folderInput(was, () => {});
   const error = h("p", { className: "error", role: "alert" }), sources = creditText(l);
   const addSources = () => { const old = summary.value.replace(/\s*Sources: [^]*$/, ""); summary.value = (old ? old + "\n\n" : "") + sources; };
   if (credit) addSources();
   dialog(h("form", { onsubmit: async (e) => {
     e.preventDefault();
-    try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
+    try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); if (folder.value.trim() !== was) await api("/api/folders/place", "POST", { lists: [{ kind: l.kind, key: l.key }], folder: folder.value }); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
+  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Folder, only in Shelfgap", folder), folderNames(), h("label", { className: "field" }, "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
   h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   title.focus();
 }
@@ -1152,6 +1154,7 @@ async function start() {
 }
 $("nav-library").onclick = () => { S.target = null; if (S.person) leavePerson(); showLibrary(); };
 $("nav-trash").onclick = showTrash;
+$("side-folders").onclick = () => { Object.assign(F, { folder: null, q: "" }); showFolders(); };
 setUpSettings();
 $("nav-import").onclick = showImport;
 $("nav-missing").onclick = () => showMissing();

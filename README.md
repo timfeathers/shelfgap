@@ -163,6 +163,13 @@ You can also paste many lists in one go, such as the pages with the top 10 of ma
 Shelfgap sees where the count starts over or where a new heading of the same kind begins, and names each list after its
 heading. If it was one list after all, press **It's one list**.
 
+### Folders
+
+**Folders** in the side panel puts playlists and collections in folders. Make a folder, tick lists, and press **Move to
+folder**. A playlist made from a kept list starts in the folder of that list, until you move it. Deleting a folder keeps
+everything that was in it. Folders are only in Shelfgap, because Plex has none for playlists, and moving a list never
+changes its name in Plex by itself.
+
 ### Kept lists and the combined ranking
 
 **Kept lists** has every list you imported as it was published, with its name, link and date. They stay in Shelfgap, in

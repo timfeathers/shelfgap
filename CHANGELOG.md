@@ -1,5 +1,10 @@
 # Changes
 
+## 1.14.0
+
+- **Your own folders** for playlists and collections: press **Folders** in the side panel to make them, tick lists and move many at once. You can also choose a folder when you make or edit a list. Folders are only in Shelfgap, and moving a list changes nothing in Plex.
+- Folders of kept lists are the same folders. You can rename them, and delete them without losing what is in them.
+
 ## 1.13.0
 
 - **Why?** next to some choices opens the reason for them: short names in front of playlists, lists that stay in Shelfgap, years in file names, and renaming being off at first. **Why it works this way** in the Settings menu has them all.

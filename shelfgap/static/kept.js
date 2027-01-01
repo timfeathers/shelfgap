@@ -2,16 +2,7 @@
 // Kept lists: every list you imported, as it was published, in folders. You choose which of them become playlists in Plex.
 const K = { folder: null, q: "", show: "", at: 0, picked: new Set() }; // folder null is the top, where the folders are
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const folders = () => [...new Set(S.charts.map((c) => c.folder).filter(Boolean))].sort((a, b) => order.compare(a, b));
 const inPlex = (c) => c.lists.map((x) => S.lists.find((y) => same(x, y))).filter(Boolean);
-/** Playlists and collections by the folder of the kept list they were made from: [[folder, lists], ...], those without one last.
- One that was made from several lists, such as a combined ranking, stands apart. */
-function byFolder(lists) {
-  const from = new Map(), out = new Map();
-  for (const c of S.charts) for (const x of c.lists) { const id = `${x.kind}/${x.key}`; from.set(id, from.has(id) && from.get(id) !== c.folder ? "" : c.folder); }
-  for (const l of lists) { const f = from.get(`${l.kind}/${l.key}`) || ""; if (!out.has(f)) out.set(f, []); out.get(f).push(l); }
-  return [...out].sort(([a], [b]) => !a - !b || order.compare(a, b));
-}
 /** Its name without the words that only repeat the folder: "Kate" for "Critics: Kate". */
 const inFolder = (l, folder) => {
   const name = fold(l.title), f = S.folders[folder];
@@ -35,7 +26,7 @@ const folderNames = () => h("datalist", { id: "folders" }, folders().map((f) => 
 
 function showKept(at = 0) {
   openTab("sources");
-  if (K.folder !== null && !S.charts.some((c) => c.folder === K.folder)) K.folder = null;
+  if (K.folder !== null && !S.folders[K.folder]) K.folder = null;
   for (const id of K.picked) if (!S.charts.some((c) => c.id === id)) K.picked.delete(id);
   const top = K.folder === null, fits = (c) => !K.show || (K.show === "plex") === inPlex(c).length > 0;
   const visible = () => {
@@ -49,7 +40,7 @@ function showKept(at = 0) {
   const rows = new Rows((x) => {
     if (x.dir) {
       const n = x.lists.filter((c) => K.picked.has(c.id)).length, there = x.lists.filter((c) => inPlex(c).length).length;
-      return h("div", { className: "row folder" + (n ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: n === x.lists.length, indeterminate: n > 0 && n < x.lists.length, "aria-label": `Choose all in ${x.dir}`, "data-f": "d" + x.dir, onchange: (e) => tick(x.lists, e.target.checked) })),
+      return h("div", { className: "row folder" + (n ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: n > 0 && n === x.lists.length, disabled: !x.lists.length, indeterminate: n > 0 && n < x.lists.length, "aria-label": `Choose all in ${x.dir}`, "data-f": "d" + x.dir, onchange: (e) => tick(x.lists, e.target.checked) })),
         h("div", { className: "what" }, h("button", { className: "t", "data-f": "o" + x.dir, onclick: () => { Object.assign(K, { folder: x.dir, q: "" }); showKept(); } }, `📁 ${x.dir}`), h("div", { className: "s" }, `${plural(x.lists.length, "list")} · ${there.toLocaleString()} in Plex${S.folders[x.dir]?.code ? ` as “${S.folders[x.dir].code} …”` : ""}`)),
         h("button", { onclick: () => editFolder(x.dir) }, "Edit"));
     }
@@ -71,7 +62,7 @@ function showKept(at = 0) {
     : [h("div", { className: "empty" }, h("h1", {}, "No lists yet"), h("p", {}, "Every list you import is kept here as it was published. You can sort them into folders, make playlists of the ones you like, or combine them all into one ranking."))]));
   if (S.charts.length) { redraw(at); say(); }
 }
-const reloadKept = async () => { await loadLists(); if (S.view.name === "import" && S.view.tab === "sources") showKept(K.at); };
+const reloadKept = async () => { await loadLists(); if (S.view.name === "folders") showFolders(F.at); if (S.view.name === "import" && S.view.tab === "sources") showKept(K.at); };
 
 /** A small form: a heading, a line to fill in and what to do with it. */
 function askLine(title, label, input, yes, go, ...more) {
@@ -86,42 +77,6 @@ function moveTo(list) {
     await api("/api/charts/move", "POST", { charts: list.map((c) => c.id), folder }); closeDialog(); K.picked.clear(); K.folder = null; await reloadKept(); toast(folder ? `Moved ${plural(list.length, "list")} to ${folder}.` : `Took ${plural(list.length, "list")} out of the folder.`);
   }, folderNames());
 }
-/** The name of a folder and its short name, which stands in front of its playlists in Plex. */
-function editFolder(old) {
-  const f = S.folders[old] || {}, name = folderInput(old, () => {}), code = h("input", { value: f.code ?? suggestCode(old), maxLength: 12, autocomplete: "off" }), error = h("p", { className: "error", role: "alert" });
-  const some = S.charts.filter((c) => c.folder === old), example = h("p", { className: "soft", style: "margin:0" }), show = () => { example.textContent = `In Plex: ${names(some.map((c) => `“${withCode(code.value, c.name)}”`), 2)}`; };
-  code.addEventListener("input", show); show();
-  dialog(h("form", { onsubmit: async (e) => {
-    e.preventDefault(); error.textContent = "";
-    try {
-      await holding(async () => {
-        const to = name.value.trim().replace(/\s+/g, " "); if (!to) throw new Error("Give the folder a name.");
-        const plan = await api("/api/folders/plan", "POST", { folder: old, code: code.value }, "Looking at your playlists…"); // also refuses a short name that is taken
-        if (to !== old) { await api("/api/charts/move", "POST", { charts: some.map((c) => c.id), folder: to }); if (K.folder === old) K.folder = to; }
-        if (!plan.names.length) await api("/api/folders/code", "POST", { folder: to, code: code.value });
-        closeDialog(); await reloadKept();
-        if (plan.names.length) previewNames(to, code.value.trim(), plan); else toast("Saved.");
-      });
-    } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, "Edit folder"), h("label", { className: "field" }, "Name of the folder", name), h("label", { className: "field" }, "Short name, in front of each playlist in Plex. Plex often shows only the start of a name.", code), why("codes"), example,
-  f.undo > 0 && h("button", { type: "button", onclick: () => oldNames(old) }, `Put ${plural(f.undo, "old name")} back`), error, h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
-  code.focus(); code.select();
-}
-const withCode = (code, name) => [code.trim().replace(/\s+/g, " "), name].filter(Boolean).join(" ");
-function previewNames(folder, code, plan) {
-  dialog(h("div", { className: "stack" }, h("h2", {}, `Rename ${plural(plan.names.length, "playlist")} in Plex?`), h("p", { className: "soft", style: "margin:0" }, `Only the names change.${plan.left.length ? ` ${names(plan.left, 2)} ${plan.left.length === 1 ? "has" : "have"} a name of your own and ${plan.left.length === 1 ? "keeps" : "keep"} it.` : ""}`),
-    h("div", { className: "choices" }, plan.names.map((r) => h("div", { className: "pair" }, h("div", {}, r.want), h("div", { className: "soft" }, r.now)))),
-    h("div", { className: "buttons" }, h("button", { onclick: closeDialog }, "Not now"), h("button", { className: "primary", onclick: () => { closeDialog(); attempt(async () => {
-      let n = 0, left = 1;
-      try { while (left) { const r = await api("/api/folders/rename", "POST", { folder, code }, `Renaming ${Math.min(n + 20, plan.names.length).toLocaleString()} of ${plan.names.length.toLocaleString()}…`); n += r.done; left = r.left; } } finally { await reloadKept(); }
-      toast(`Renamed ${plural(n, "playlist")}.`, "Undo", () => oldNames(folder));
-    }); } }, `Rename ${plan.names.length === 1 ? "it" : "them"}`)))).classList.add("more");
-}
-const oldNames = (folder) => { closeDialog(); return attempt(async () => {
-  let n = 0, left = 1;
-  try { while (left) { const r = await api("/api/folders/undo", "POST", { folder }, `Putting the old names back${n ? `, ${n.toLocaleString()} done` : ""}…`); n += r.done; left = r.left; } } finally { await reloadKept(); }
-  toast(`Put ${plural(n, "old name")} back.`);
-}); };
 function moreFor(list) {
   const there = list.filter((c) => inPlex(c).length), counted = list.filter((c) => !R.off.has(c.id)), ids = list.map((c) => c.id);
   const count = (on) => { for (const id of ids) on ? R.off.delete(id) : R.off.add(id); saveOff(); closeDialog(); showKept(); };

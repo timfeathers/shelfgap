@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS followed (id INTEGER PRIMARY KEY, name TEXT, films TE
 CREATE TABLE IF NOT EXISTS unwanted (mark TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS sources (kind TEXT, key INTEGER, tmdb INTEGER, at INTEGER, news TEXT, PRIMARY KEY (kind, key));
 CREATE TABLE IF NOT EXISTS charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT, folder TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS placed (kind TEXT, key INTEGER, folder TEXT, PRIMARY KEY (kind, key));
 CREATE TABLE IF NOT EXISTS chart_use (kind TEXT, key INTEGER, chart INTEGER, PRIMARY KEY (kind, key, chart));
 CREATE TABLE IF NOT EXISTS offers (mark TEXT, country TEXT, at INTEGER, data TEXT, PRIMARY KEY (mark, country));
 CREATE TABLE IF NOT EXISTS renames (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, state TEXT, data TEXT);
@@ -151,6 +152,7 @@ class Store:
             db.execute("DELETE FROM saved WHERE kind=? AND key=?", (kind, key))
             db.execute("DELETE FROM sources WHERE kind=? AND key=?", (kind, key))
             db.execute("DELETE FROM chart_use WHERE kind=? AND key=?", (kind, key))
+            db.execute("DELETE FROM placed WHERE kind=? AND key=?", (kind, key))
 
     # --- the lists that were imported, as they were published ---
 
@@ -186,6 +188,23 @@ class Store:
     def charts_move(self, numbers, folder):
         with self.db() as db:
             db.executemany("UPDATE charts SET folder=? WHERE id=?", [(folder, n) for n in numbers])
+
+    def chart_folders(self):
+        with self.db() as db:
+            return {r[0] for r in db.execute("SELECT DISTINCT folder FROM charts WHERE folder<>''")}
+
+    def placed(self):
+        """The folders you chose for playlists and collections: {(kind, key): folder}, where "" is no folder."""
+        with self.db() as db:
+            return {(r["kind"], r["key"]): r["folder"] for r in db.execute("SELECT * FROM placed")}
+
+    def place(self, kind, key, folder):
+        """Put a list in a folder. None makes it follow the kept list it was made from."""
+        with self.db() as db:
+            if folder is None:
+                db.execute("DELETE FROM placed WHERE kind=? AND key=?", (kind, key))
+            else:
+                db.execute("INSERT OR REPLACE INTO placed VALUES (?,?,?)", (kind, key, folder))
 
     def charts_drop(self, numbers):
         with self.db() as db:

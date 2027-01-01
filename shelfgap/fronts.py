@@ -44,17 +44,18 @@ def _split(title, name):
     return front if not front or not front[-1].isalnum() else None
 
 
-def plan(charts, folder, playlists, code, fronts):
+def plan(charts, folder, playlists, code, fronts, placed=()):
     """The new names of the playlists made from the lists of a folder: ([{key, now, want, chart}], [names that stay], [old fronts]).
 
-    One that lost its link to its list is found by its name. A playlist you gave a name of your own keeps it."""
+    placed has the playlists you put in a folder yourself. One that lost its link to its list is found by its name. A playlist you gave a name of your own keeps it."""
     there = {p["key"]: p for p in playlists if not p["smart"]}
     uses = {}
     for c in charts:
         for x in c["lists"]:
             if x["kind"] == "playlist" and x["key"] in there:
                 uses.setdefault(x["key"], []).append(c)
-    mine = {key: some[0] for key, some in uses.items() if len(some) == 1 and some[0]["folder"] == folder}
+    placed = {key: f for (kind, key), f in dict(placed).items() if kind == "playlist"}
+    mine = {key: some[0] for key, some in uses.items() if len(some) == 1 and placed.get(key, some[0]["folder"]) == folder}
     found = {key: _split(there[key]["title"], c["name"]) for key, c in mine.items()}
     count = Counter(f for f in found.values() if f)
     usual = count.most_common(1)[0][0] if count else ""
@@ -63,7 +64,7 @@ def plan(charts, folder, playlists, code, fronts):
         if c["folder"] != folder or c["id"] in {m["id"] for m in mine.values()}:
             continue
         for key, p in there.items():
-            front = _split(p["title"], c["name"]) if key not in uses else None
+            front = _split(p["title"], c["name"]) if key not in uses and placed.get(key, folder) == folder else None
             if front and fold(front) in ways:
                 mine[key], found[key] = c, front
                 break
