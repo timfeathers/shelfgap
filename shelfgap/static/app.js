@@ -694,7 +694,7 @@ function editList(l, credit) {
   if (credit) addSources();
   dialog(h("form", { onsubmit: async (e) => {
     e.preventDefault();
-    try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); if (folder.value.trim() !== was) await api("/api/folders/place", "POST", { lists: [{ kind: l.kind, key: l.key }], folder: folder.value }); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
+    try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); const there = S.lists.find((x) => same(x, l)); if (there) there.title = title.value.trim(); drawSide(); if (folderNamed(folder.value) !== was) await place([[folderNamed(folder.value), [l]]]); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
   } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Folder, if you like", folder), folderNames(), h("label", { className: "field" }, "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
   h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   title.focus();

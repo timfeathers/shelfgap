@@ -3,6 +3,7 @@
 ## 1.16.0
 
 - **Drag and drop:** drag playlists and collections onto a folder in the side panel, or onto Playlists to take them out. Ctrl or Shift and a click choose several. **Undo** moves them back.
+- Moving lists shows in the side panel at once, also with many lists or a busy Plex.
 - **Make a list** under Most listed asks for the name, the kind and a folder right there, and then shows the new list.
 - A list made from many kept lists no longer hides in their folder.
 

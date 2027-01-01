@@ -3,7 +3,12 @@
 const LEAN = { count: "On the most lists first", even: "Most points first", high: "High places first" };
 const R = { data: null, tab: "all", have: "", lean: "count", q: "", take: 100, at: 0, folder: null, off: new Set((() => { try { return JSON.parse(localStorage.getItem("sources-off")) || []; } catch { return []; } })()) };
 const onDay = (at) => (at ? new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "");
-const loadCharts = async () => { const d = await api("/api/charts"); S.charts = d.charts; S.folders = d.folders; S.placed = d.placed; };
+const loadCharts = async () => {
+  const mine = [...MV.open], since = MV.log.length, d = await api("/api/charts");
+  S.charts = d.charts; MV.folders = d.folders; MV.placed = d.placed;
+  for (const m of [...mine, ...MV.log.slice(since)]) if (m.ok) applyMove(m, MV); // this answer may be from before them
+  withMoves();
+};
 const chartsOf = (l) => S.charts.filter((c) => c.lists.some((x) => same(x, l)));
 const chartName = (c) => (c.link ? h("a", { href: c.link, target: "_blank", rel: "noopener noreferrer" }, c.name) : c.name);
 const chartFacts = (c) => [plural(c.count, "title"), c.ranked ? "in order" : "no order", c.at ? `imported ${onDay(c.at)}` : "imported before sources were kept apart"];
