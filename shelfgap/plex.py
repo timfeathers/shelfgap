@@ -445,8 +445,11 @@ class Plex:
             meta["minutes"] = round(int(el.get("duration") or 0) / 60000)
         return meta
 
+    def playlists(self):
+        return [self._meta("playlist", el) for el in self.pages("/playlists", playlistType="video")]
+
     def lists(self):
-        out = [self._meta("playlist", el) for el in self.pages("/playlists", playlistType="video")]
+        out = self.playlists()
         sections = [int(sec.get("key")) for sec in self.call("/library/sections") if sec.get("type") in ("movie", "show")]
         with ThreadPoolExecutor(4) as pool:
             for sid, found in zip(sections, pool.map(lambda s: list(self.pages(f"/library/sections/{s}/collections")), sections)):
@@ -464,6 +467,11 @@ class Plex:
     def rows(self, kind, key):
         tail = "/items" if kind == "playlist" else "/children"
         return [_label(el) for el in self.pages(self._path(kind, key) + tail)]
+
+    def contents(self, keys):
+        """The titles of many playlists: {key: [title keys]}"""
+        with ThreadPoolExecutor(4) as pool:
+            return dict(pool.map(lambda key: (key, [r["key"] for r in self.rows("playlist", key)]), keys))
 
     def _editable(self, kind, key):
         meta = self.meta(kind, key)

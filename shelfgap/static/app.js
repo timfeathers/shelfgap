@@ -688,7 +688,7 @@ async function deleteList(l) {
 }
 async function restore(id) {
   const r = await api(`/api/trash/${id}/restore`, "POST", {}, "Bringing the list back…");
-  await loadLists(); await openList(r);
+  await loadLists(); if (r.kind === "kept") await openKept(r.key); else await openList(r);
   toast(r.missing ? `Restored, without ${plural(r.missing, "title")} that Plex no longer has.` : "Restored.");
 }
 async function showTrash() {
@@ -697,7 +697,7 @@ async function showTrash() {
     const { trash } = await api("/api/trash");
     if (S.view.name !== "trash") return;
     const rows = new Rows((t) => h("div", { className: "row" }, h("div", { className: "what" }, h("div", { className: "t" }, t.title),
-      h("div", { className: "s" }, `${t.kind === "playlist" ? "Playlist" : "Collection"} · ${plural(t.count, "title")} · deleted ${new Date(t.deleted * 1000).toLocaleString()}`)),
+      h("div", { className: "s" }, `${{ playlist: "Playlist", collection: "Collection", kept: "Kept list" }[t.kind]} · ${plural(t.count, "title")} · deleted ${new Date(t.deleted * 1000).toLocaleString()}`)),
     h("button", { onclick: () => attempt(() => restore(t.id)) }, "Restore")), { plain: true });
     $("main").replaceChildren(h("div", { className: "bar" }, h("h1", {}, "Recently deleted")), trash.length ? rows.el
       : h("div", { className: "empty" }, h("p", {}, "Lists you delete in Shelfgap show up here, so you can bring them back.")));

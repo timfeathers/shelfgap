@@ -171,6 +171,10 @@ the same words in front of each name, so they stay together. **More** takes them
 The side panel shows the playlists of a folder as one line that you can open. Plex itself has no folders for playlists, so
 there only the words in front of the names keep them together.
 
+**Duplicate lists** in the Settings menu finds playlists and kept lists that you have twice. The newest copy is kept, and the
+others are ticked for you if their titles are mostly the same. You see them all before anything goes, and **Undo** or
+**Recently deleted** brings them back.
+
 **Combined ranking** makes one ranking from all of them, from one folder, or without the lists you leave out. Think of each list as a jury member: first place gets 100 points,
 number 10 gets 87, number 50 gets 55 and number 100 gets 38, and the points are added up. How long a list is doesn't
 change that. A list without an order gives all its titles the same, 73 points or fewer. Equal points are settled by the

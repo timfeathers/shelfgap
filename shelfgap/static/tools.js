@@ -3,9 +3,9 @@
 function setUpSettings() {
   const menu = $("settings-menu"), button = $("settings");
   button.prepend(icon("sliders"));
-  const entries = [["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords], ["mistakes", "Titles to fix", showMistakes], ["naming", "File names", showNaming], ["password", "Password", showPassword], ["credits", "About and credits", showCredits]].map(([name, text, go]) =>
+  const entries = [["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords], ["mistakes", "Titles to fix", showMistakes], ["naming", "File names", showNaming], ["twins", "Duplicate lists", showTwins], ["password", "Password", showPassword], ["credits", "About and credits", showCredits]].map(([name, text, go]) =>
     h("button", { className: "drive", "data-tool": name, onclick: () => { menu.hidePopover(); go(); } }, text));
-  menu.prepend(...entries.slice(0, 4)); menu.append(...entries.slice(4));
+  menu.prepend(...entries.slice(0, 5)); menu.append(...entries.slice(5));
   menu.onbeforetoggle = () => { const at = button.getBoundingClientRect(); menu.style.left = `${at.left + 8}px`; menu.style.bottom = `${innerHeight - at.top + 4}px`; };
 }
 async function toolPage(name, url, draw) {

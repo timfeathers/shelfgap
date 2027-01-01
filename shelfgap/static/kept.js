@@ -8,7 +8,7 @@ const inPlex = (c) => c.lists.map((x) => S.lists.find((y) => same(x, y))).filter
  One that was made from several lists, such as a combined ranking, stands apart. */
 function byFolder(lists) {
   const from = new Map(), out = new Map();
-  for (const c of S.charts) for (const x of c.lists) { const id = `${x.kind}/${x.key}`; from.set(id, from.has(id) ? "" : c.folder); }
+  for (const c of S.charts) for (const x of c.lists) { const id = `${x.kind}/${x.key}`; from.set(id, from.has(id) && from.get(id) !== c.folder ? "" : c.folder); }
   for (const l of lists) { const f = from.get(`${l.kind}/${l.key}`) || ""; if (!out.has(f)) out.set(f, []); out.get(f).push(l); }
   return [...out].sort(([a], [b]) => !a - !b || order.compare(a, b));
 }
@@ -108,9 +108,9 @@ function makePlaylists(list) {
   const skipped = [old.length && `${plural(old.length, "list is", "lists are")} in Plex already`, empty.length && `you have none of the titles on ${plural(empty.length, "list")}`].filter(Boolean).join(", and ");
   askLine(todo.length === 1 ? "Make a playlist in Plex" : `Make ${plural(todo.length, "playlist")} in Plex`, "In front of each name, if you like. Plex sorts by name, so these stay together.", input, todo.length === 1 ? "Make it" : "Make them", async () => {
     const prefix = input.value; known[folder] = prefix; localStorage.setItem("prefixes", JSON.stringify(known)); closeDialog();
-    let n = 0;
-    await attempt(async () => { for (const c of todo) { await api(`/api/charts/${c.id}/playlist`, "POST", { title: prefix + c.name }, `Making ${(n + 1).toLocaleString()} of ${todo.length.toLocaleString()} in Plex…`); K.picked.delete(c.id); n++; } });
-    await reloadKept(); if (n) toast(n === todo.length ? `Made ${plural(n, "playlist")} in Plex.` : `Made ${n.toLocaleString()} of ${plural(todo.length, "playlist")}, then it stopped. The rest is still ticked.`);
+    let n = 0, was = 0;
+    await attempt(async () => { for (const c of todo) { const r = await api(`/api/charts/${c.id}/playlist`, "POST", { title: prefix + c.name }, `Making ${(n + 1).toLocaleString()} of ${todo.length.toLocaleString()} in Plex…`); was += !!r.already; K.picked.delete(c.id); n++; } });
+    await reloadKept(); if (n) toast(n === todo.length ? [n > was && `Made ${plural(n - was, "playlist")} in Plex.`, was && `${was.toLocaleString()} ${was === 1 ? "was" : "were"} there already, so no second copy was made.`].filter(Boolean).join(" ") : `Made ${n.toLocaleString()} of ${plural(todo.length, "playlist")}, then it stopped. The rest is still ticked.`);
   }, example, skipped && h("p", { className: "soft", style: "margin:0" }, `Left out: ${skipped}.`), episodes > 0 && h("p", { className: "soft", style: "margin:0" }, `A playlist holds episodes, not whole shows. The TV shows on ${todo.length === 1 ? "it" : "them"} bring ${plural(episodes, "episode")}.`),
   h("p", { className: "soft", style: "margin:0" }, "Titles you're missing are remembered with each playlist, so you can add them when you have them."));
 }

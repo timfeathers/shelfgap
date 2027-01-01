@@ -350,3 +350,4 @@ details > summary { cursor: pointer; padding: 8px 0; }
 .choices .list .n { color: var(--soft); }
 .choices summary { padding: 8px 12px; }
 .list > .open:only-child .n { margin-right: 32px; }
+.twin.first { box-shadow: inset 0 2px var(--line); }

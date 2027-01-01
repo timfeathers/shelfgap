@@ -13,7 +13,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from . import episodes as eps
 from . import drives as disks
 from . import __version__
-from . import charts, cleanup, importer, listing, mistakes, moving, naming, offers, people, records, saved, several, surprise, titles, toplist, wanted, webpage
+from . import charts, cleanup, importer, listing, mistakes, moving, naming, offers, people, records, saved, several, surprise, titles, toplist, twins, wanted, webpage
 from .auth import Auth
 from .filters import Filters
 from .plex import PinSignIn, Plex, PlexError, SignInNeeded
@@ -1129,13 +1129,31 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             keys = list(dict.fromkeys(k for k in found if k))
             if not keys:
                 raise ValueError(f"You have none of the titles on {c['name']} yet.")
+            there = {x["key"]: x for x in plex().playlists()}
+            linked = next((x["key"] for x in c["lists"] if x["kind"] == "playlist" and x["key"] in there), None)
+            if linked:  # made from another window meanwhile
+                return jsonify(key=linked, titles=there[linked]["count"], already=True)
             fits, _ = usable("playlist", keys)
-            key = plex().create("playlist", title, fits)
+            key = same_playlist(title, fits, there.values())
+            already = key is not None
+            if already:  # an earlier import made it, so it only needs what it lacks
+                plex().add("playlist", key, fits)
+            else:
+                key = plex().create("playlist", title, fits)
             store.saved_put("playlist", key, title, None, [{**{f: r[f] for f in charts.FIELDS}, "got": k, "skip": False, "no": r["no"], **({"src": c["tmdb"]} if c["tmdb"] else {})} for r, k in zip(c["rows"], found)])
             if c["tmdb"]:
                 store.set_source("playlist", key, c["tmdb"], int(time.time()), [])
             store.chart_use(number, "playlist", key)
-        return jsonify(key=key, titles=len(keys)), 201
+        return jsonify(key=key, titles=len(keys), already=already), 200 if already else 201
+
+    def same_playlist(title, keys, lists, exact=False):
+        """The newest playlist that has this name and these titles already, or most of them."""
+        for x in sorted(lists, key=lambda x: -x["key"]):
+            if not x["smart"] and importer.fold(x["title"]) == importer.fold(title):
+                have = [r["key"] for r in plex().rows("playlist", x["key"])]
+                if have == keys if exact else twins.very_alike(have, keys):
+                    return x["key"]
+        return None
 
     @app.post("/api/charts/move")
     def move_charts():
@@ -1162,7 +1180,13 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         folder = folder_of(data)
         link = charts.link(data.get("link")) or (f"https://www.themoviedb.org/list/{tmdb}" if tmdb else "")
         with write_lock:
-            old = next((c for c in store.charts(rows=True) if tmdb and c["tmdb"] == tmdb or c["link"] == link and importer.fold(c["name"]) == importer.fold(name) and c["at"] and (link or c["folder"] == folder)), None)
+            everything = store.charts(rows=True)
+            old = next((c for c in everything if tmdb and c["tmdb"] == tmdb or c["link"] == link and importer.fold(c["name"]) == importer.fold(name) and c["at"] and (link or c["folder"] == folder)), None)
+            if not old:  # the same list, imported before into another folder or without its address
+                marks = [saved._mark(r) for r in rows]
+                old = next((c for c in everything if c["at"] and not (link and c["link"] and link != c["link"]) and importer.fold(c["name"]) == importer.fold(name)
+                            and twins.very_alike([saved._mark(r) for r in c["rows"]], marks)), None)
+                link = link or (old["link"] if old else "")
             if old:
                 rows = rows if tmdb or data.get("whole") else charts.join(old["rows"], rows)
             number = store.chart_put(old and old["id"], name, link, int(time.time()), bool(data.get("ranked")), tmdb, rows, folder or (old["folder"] if old else ""))
@@ -1255,7 +1279,8 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             if just_made["what"] == same and time.time() - just_made["at"] < 5:
                 return jsonify(just_made["answer"]), 201
             keys, skipped = usable(kind, keys, section, subtype)
-            key = plex().create(kind, title, keys, section, subtype)
+            key = same_playlist(title, keys, plex().playlists(), exact=True) if kind == "playlist" and keys else None
+            key = key or plex().create(kind, title, keys, section, subtype)
             if kind == "collection" and data.get("keep_order") and keys:
                 plex().keep_order(key, keys)
             if data.get("summary"):
@@ -1287,25 +1312,81 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
     def delete(kind, key):
         check_kind(kind)
         with write_lock:
-            just_made["what"] = None
-            meta = plex().meta(kind, key)
-            undo = None
-            if not meta["smart"]:
-                meta["items"] = [r["key"] for r in plex().rows(kind, key)]
-                old = store.saved_get(kind, key)
-                if old:
-                    meta["saved"] = {"name": old["name"], "rows": old["rows"], "source": store.sources().get((kind, key))}
-                meta["charts"] = [c["id"] for c in store.charts() if {"kind": kind, "key": key} in c["lists"]]
-                meta["pinned"] = [kind, key] in read_pins()
-                undo = store.trash_add(meta)
-            try:
-                plex().delete(kind, key)
-            except PlexError:
-                if undo:
-                    store.trash_drop(undo)
-                raise
-            store.saved_drop(kind, key)
-            set_pin(kind, key, False)
+            undo = take_out(kind, key)
+        return jsonify(undo=undo)
+
+    def take_out(kind, key):
+        """Delete a list in Plex. Returns its number in Recently deleted, or None for a smart list."""
+        just_made["what"] = None
+        meta = plex().meta(kind, key)
+        undo = None
+        if not meta["smart"]:
+            meta["items"] = [r["key"] for r in plex().rows(kind, key)]
+            old = store.saved_get(kind, key)
+            if old:
+                meta["saved"] = {"name": old["name"], "rows": old["rows"], "source": store.sources().get((kind, key))}
+            meta["charts"] = [c["id"] for c in store.charts() if {"kind": kind, "key": key} in c["lists"]]
+            meta["pinned"] = [kind, key] in read_pins()
+            undo = store.trash_add(meta)
+        try:
+            plex().delete(kind, key)
+        except PlexError:
+            if undo:
+                store.trash_drop(undo)
+            raise
+        store.saved_drop(kind, key)
+        set_pin(kind, key, False)
+        return undo
+
+    # --- lists that you have twice -----------------------------------------
+
+    @app.get("/api/twins")
+    def show_twins():
+        kept, refreshed = store.charts(rows=True), {r["list"] for r in recipes()}
+        found = twins.maybe([x for x in plex().playlists() if not x["smart"]])
+        inside = plex().contents([x["key"] for x in found])
+        slim = lambda groups: [[{k: v for k, v in x.items() if k != "items"} | {"count": len(x["items"])} for x in g] for g in groups]  # noqa: E731
+        return jsonify(playlists=slim(twins.playlists([{"key": x["key"], "title": x["title"], "at": x["changed"], "items": inside[x["key"]], "fixed": x["key"] in refreshed} for x in found],
+                                                      {c["folder"] for c in kept})), kept=slim(twins.kept(kept)))
+
+    @app.post("/api/twins/drop")
+    def drop_twins():
+        """Take the extra copies away. The one that stays takes over what belonged to them, such as the missing titles."""
+        data, undo = body(), []
+        keep, drop = data.get("keep"), ints(data.get("drop") or [])
+        if type(keep) is not int or keep in drop:
+            raise ValueError("One copy has to stay.")
+        with write_lock:
+            if data.get("what") == "kept":
+                known = {c["id"]: c for c in store.charts(rows=True)}
+                if keep not in known:
+                    raise ValueError("That list isn't kept any more. Reload the page.")
+                for number in drop:
+                    if c := known.get(number):
+                        undo.append(store.trash_add({"kind": "kept", "title": c["name"], "items": c["rows"], **{f: c[f] for f in ("link", "at", "ranked", "tmdb", "folder")}}))
+                        for use in c["lists"]:
+                            store.chart_use(keep, use["kind"], use["key"])
+                        store.charts_drop([number])
+                return jsonify(undo=undo)
+            there = {x["key"] for x in plex().playlists() if not x["smart"]}
+            if keep not in there:
+                raise ValueError("That playlist isn't in Plex any more. Reload the page.")
+            for key in drop:
+                if key not in there:
+                    continue
+                if any(r["list"] == key for r in recipes()):
+                    raise ValueError("A playlist that refreshes by itself has to stay.")
+                old, pinned = store.saved_get("playlist", key), ["playlist", key] in read_pins()
+                uses, source = [c["id"] for c in store.charts() if {"kind": "playlist", "key": key} in c["lists"]], store.sources().get(("playlist", key))
+                undo.append(take_out("playlist", key))
+                for number in uses:
+                    store.chart_use(number, "playlist", keep)
+                if old and not store.saved_get("playlist", keep):
+                    store.saved_put("playlist", keep, old["name"], old["section"], old["rows"])
+                    if source:
+                        store.set_source("playlist", keep, source["tmdb"], source["at"], source["news"])
+                if pinned:
+                    set_pin("playlist", keep, True)
         return jsonify(undo=undo)
 
     @app.post("/api/lists/<kind>/<int:key>/items")
@@ -1460,6 +1541,10 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             old = store.trash_get(trash_id)
             if not old:
                 raise ValueError("That has already been restored.")
+            if old["kind"] == "kept":
+                key = store.chart_put(None, old["title"], old["link"], old["at"], old["ranked"], old["tmdb"], old["items"], old["folder"])
+                store.trash_drop(trash_id)
+                return jsonify(kind="kept", key=key, missing=0)
             keys = plex().existing(old["items"])
             kind = old["kind"]
             title = old["title"]

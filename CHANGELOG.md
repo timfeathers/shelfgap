@@ -1,5 +1,11 @@
 # Changes
 
+## 1.11.1
+
+- **Duplicate lists**, in the Settings menu, shows playlists and kept lists that you have twice. The newest copy of each stays, you choose which others go, and Undo or Recently deleted brings them back.
+- Making a playlist that is in Plex already, with the same name and mostly the same titles, uses that one and adds what it lacks.
+- Importing a list again into another folder moves it there, and no longer makes a second one.
+
 ## 1.11.0
 
 - **Folders in the side panel:** playlists made from kept lists in a folder are one line there, which opens when you click it. The menus for choosing a list and the lists on the import page have the same folders.

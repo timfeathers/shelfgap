@@ -411,7 +411,7 @@ class Store:
 
     def trash_all(self):
         with self.db() as db:
-            rows = db.execute("SELECT * FROM trash ORDER BY id DESC LIMIT 100").fetchall()
+            rows = db.execute("SELECT * FROM trash ORDER BY id DESC LIMIT 2000").fetchall()
         return [{"id": r["id"], "deleted": r["deleted"], **json.loads(r["data"])} for r in rows]
 
     def trash_get(self, trash_id):

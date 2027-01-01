@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from shelfgap import charts, importer, listing
+from shelfgap import charts, importer, listing, twins
 from shelfgap.app import create_app
 from shelfgap.importer import parse, read
 from shelfgap.store import Store
@@ -178,3 +178,40 @@ def test_folders_come_to_an_older_database(tmp_path):
         db.execute("INSERT INTO charts (name,link,at,ranked,data) VALUES ('Old','',1,1,'[]')")
     for _ in range(2):
         assert [(x["name"], x["folder"]) for x in Store(str(tmp_path)).charts()] == [("Old", "")]
+
+
+def test_the_same_list_in_another_folder(c):
+    rows = [{"title": t} for t in ("Amber Harbor", "Lost River", "Blue Door")]
+    first = c("POST", "/api/charts", {"name": "Ada", "folder": "", "link": "a.org/x", "rows": rows})["id"]
+    assert c("POST", "/api/charts", {"name": "ada", "folder": "Critics", "rows": rows[:2] + [{"title": "Paper Empire"}]})["id"] == first
+    assert [(x["folder"], x["link"]) for x in c("GET", "/api/charts")["charts"]] == [("Critics", "https://a.org/x")]
+    c("POST", "/api/charts", {"name": "Ada", "folder": "Other", "rows": [{"title": "Silent Orchard"}, {"title": "Lost River"}]})
+    c("POST", "/api/charts", {"name": "Ada", "link": "b.org/x", "rows": rows})
+    assert len(c("GET", "/api/charts")["charts"]) == 3
+
+
+def test_which_playlists_are_copies():
+    def p(key, title, *items, fixed=False):
+        return {"key": key, "title": title, "items": items, "fixed": fixed}
+    lists = [p(1, "Critics: Ada", 1, 2, 3), p(2, "critics ada", 1, 2, 3, 4), p(3, "Ada", 1, 2, 3, 4), p(4, "Ben", 1), p(5, "Ben", 9), p(6, "Cleo", 5, 6, fixed=True), p(7, "Cleo", 5, 6),
+             p(8, "My Dora", 7, 8), p(9, "Dora", 7, 8), p(10, "Not Ben", 3, 4), p(11, "Ada", fixed=False), p(12, "Eve", 1)]
+    assert {x["key"] for x in twins.maybe(lists)} == set(range(1, 12))
+    got = [[(x["key"], x["copy"], x["more"], x["less"]) for x in g] for g in twins.playlists(lists, ["Critics"])]
+    assert got == [[(3, False, 0, 0), (2, True, 0, 0), (1, True, 0, 1)], [(5, False, 0, 0), (4, False, 1, 1)], [(6, False, 0, 0), (7, True, 0, 0)], [(9, False, 0, 0), (8, True, 0, 0)]]
+
+
+def test_kept_lists_that_are_there_twice(c):
+    def put(name, folder, at, *titles):
+        return c.store.chart_put(None, name, "", at, True, None, charts.clean([{"title": t} for t in titles]), folder)
+    old, new = put("Ada", "A", 5, "Lost River", "Blue Door"), put("ada", "B", 9, "Lost River", "Blue Door", "Amber Harbor")
+    put("Ada", "C", 7, "Paper Empire")
+    c.store.chart_use(old, "playlist", 5)
+    groups = twins.kept(c.store.charts(rows=True))
+    assert [[(x["key"], x["copy"]) for x in g] for g in groups] == [[(new, False), (old, True)]]
+    c("POST", "/api/twins/drop", {"what": "kept", "keep": old, "drop": [old, new]}, 400)
+    undo = c("POST", "/api/twins/drop", {"what": "kept", "keep": new, "drop": [old]})["undo"]
+    left = {x["id"]: x for x in c("GET", "/api/charts")["charts"]}
+    assert len(left) == 2 and left[new]["lists"] == [{"kind": "playlist", "key": 5}]
+    assert [(t["kind"], t["title"], t["count"]) for t in c("GET", "/api/trash")["trash"]] == [("kept", "Ada", 2)]
+    back = c("POST", f"/api/trash/{undo[0]}/restore", {})
+    assert back["kind"] == "kept" and c("GET", f"/api/charts/{back['key']}")["folder"] == "A" and not c("GET", "/api/trash")["trash"]

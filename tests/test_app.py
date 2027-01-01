@@ -502,3 +502,30 @@ def test_a_kept_list_becomes_a_playlist(c, lib):
     finally:
         c.call("DELETE", f"/api/lists/playlist/{key}")
     assert kept()["lists"] == []  # the list itself stays in Shelfgap
+
+
+def test_playlists_are_not_made_twice(c, lib):
+    movies = lib["movies"][:4]
+    keys = [m["key"] for m in movies]
+    rows = [{"title": m["title"], "year": m["year"], "got": m["key"]} for m in movies]
+    chart = c.call("POST", "/api/charts", {"name": "Twin test", "folder": "Critics", "rows": rows})["id"]
+    url, name = f"/api/charts/{chart}/playlist", "Critics: Twin test"
+    old = c.make(kind="playlist", title=name, items=keys[:3])["key"]
+    assert c.call("POST", "/api/lists", {"kind": "playlist", "title": name, "items": keys[:3]}, 201)["key"] == old
+    assert c.call("POST", url, {"title": name}) == {"key": old, "titles": 4, "already": True}
+    assert c.keys("playlist", old) == keys
+    assert c.call("POST", url, {"title": "Another name"})["key"] == old  # it is linked now
+    # Copies from before: the link and the pin go to the one that stays.
+    c.call("POST", f"/api/lists/playlist/{old}/pin", {"pinned": True})
+    new = c.make(kind="playlist", title=name, items=keys[:2] + keys[3:])["key"]
+    group = next(g for g in c.call("GET", "/api/twins")["playlists"] if g[0]["key"] == new)
+    assert [(x["key"], x["copy"], x["count"], x["more"]) for x in group] == [(new, False, 3, 0), (old, True, 4, 1)]
+    c.call("POST", "/api/twins/drop", {"what": "playlist", "keep": old, "drop": [old]}, 400)
+    undo = c.call("POST", "/api/twins/drop", {"what": "playlist", "keep": new, "drop": [old]})["undo"]
+    lists = {x["key"]: x for x in c.call("GET", "/api/lists")["lists"]}
+    assert old not in lists and lists[new]["pinned"]
+    assert next(x for x in c.call("GET", "/api/charts")["charts"] if x["id"] == chart)["lists"] == [{"kind": "playlist", "key": new}]
+    back = c.call("POST", f"/api/trash/{undo[0]}/restore", {})["key"]
+    assert c.keys("playlist", back) == keys
+    c.call("DELETE", f"/api/lists/playlist/{back}")
+    c.call("DELETE", f"/api/charts/{chart}")
