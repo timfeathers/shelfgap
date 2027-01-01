@@ -223,6 +223,38 @@ the drives. To turn it off, run `docker compose rm -sf health` and remove the li
 Some USB cases don't pass the health report on. Linux blocks it for Seagate's USB drives, because the request makes some of
 them crash. Shelfgap then shows the file system errors that Linux has seen.
 
+## Why it works this way
+
+Also in the Settings menu, and behind **Why?** next to a choice.
+
+### Short names in front of playlists
+
+Plex shows playlists as a grid of posters and cuts off long names, so a long folder name in front would hide the part
+that tells them apart. Plex also has no folders for playlists. A short name such as CC keeps the playlists of a folder
+next to each other when they are sorted by name, and leaves room for the rest.
+
+### Lists that stay in Shelfgap
+
+Every playlist in Plex shows up in the same grid, so hundreds of them make it hard to find the ones you use. Shelfgap
+keeps every list you import, in folders, and you choose which ones go to Plex. They still count in the combined
+ranking, and you can send one to Plex later.
+
+### The year in file and folder names
+
+Many movies and shows share a title. Plex goes by the name of the file or folder to find out which one you have, and
+the year settles it. It also helps if Plex ever has to read your library anew.
+
+### Worth fixing and Only style
+
+Worth fixing has names that Plex can get wrong, such as one without a year. Only style has names that Plex reads fine
+and that only look different from its guide. Renaming those is a matter of taste, so nothing is ticked for you.
+
+### Renaming is off until you turn it on
+
+Shelfgap itself can only read your drives, so a mistake in it can't harm your files. Renaming needs permission to
+change them, so it is a separate add-on that you turn on yourself. It never deletes or overwrites a movie or episode,
+shows every new name first, and can put the old ones back.
+
 ## Good to know
 
 - Click a movie, show or episode to see its description, cast, files and, for a show, its seasons.

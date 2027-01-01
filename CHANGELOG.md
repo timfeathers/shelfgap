@@ -1,5 +1,9 @@
 # Changes
 
+## 1.13.0
+
+- **Why?** next to some choices opens the reason for them: short names in front of playlists, lists that stay in Shelfgap, years in file names, and renaming being off at first. **Why it works this way** in the Settings menu has them all.
+
 ## 1.12.0
 
 - **Short names for folders:** a folder of kept lists can have a short name, such as CC, which stands in front of each playlist made from it. Plex often shows only the start of a name, so the part that matters is visible again.

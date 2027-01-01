@@ -3,7 +3,7 @@
 function setUpSettings() {
   const menu = $("settings-menu"), button = $("settings");
   button.prepend(icon("sliders"));
-  const entries = [["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords], ["mistakes", "Titles to fix", showMistakes], ["naming", "File names", showNaming], ["twins", "Duplicate lists", showTwins], ["password", "Password", showPassword], ["credits", "About and credits", showCredits]].map(([name, text, go]) =>
+  const entries = [["cleanup", "Free up space", showCleanup], ["records", "Library record", showRecords], ["mistakes", "Titles to fix", showMistakes], ["naming", "File names", showNaming], ["twins", "Duplicate lists", showTwins], ["password", "Password", showPassword], ["why", "Why it works this way", showWhy], ["credits", "About and credits", showCredits]].map(([name, text, go]) =>
     h("button", { className: "drive", "data-tool": name, onclick: () => { menu.hidePopover(); go(); } }, text));
   menu.prepend(...entries.slice(0, 5)); menu.append(...entries.slice(5));
   menu.onbeforetoggle = () => { const at = button.getBoundingClientRect(); menu.style.left = `${at.left + 8}px`; menu.style.bottom = `${innerHeight - at.top + 4}px`; };
@@ -183,10 +183,10 @@ function drawNaming(d) {
         ...t.left.map((f) => h("p", { className: "soft" }, `Some other files stay in ${f}.`))))),
       h("div", { className: "buttons" }, h("button", { onclick: closeDialog }, "Cancel"), h("button", { className: "primary", disabled: !good.length, onclick: () => attempt(async () => { await api("/api/rename", "POST", { keys: good.map((t) => t.key), ...how }); N.picked.clear(); closeDialog(); followRenames(); }) }, `Rename ${plural(good.length, "title")}`)))).classList.add("more");
   });
-  const how = () => listed("Turn on renaming", [h("p", {}, d.renaming === "read" ? "The add-on for renaming is on, but it can only read your drives. Check that they aren't mounted read-only." : "Shelfgap itself can only read your drives. Renaming needs a small add-on that is allowed to change names there. It can't delete or overwrite your files."),
+  const how = () => listed("Turn on renaming", [h("p", {}, d.renaming === "read" ? "The add-on for renaming is on, but it can only read your drives. Check that they aren't mounted read-only." : "Shelfgap itself can only read your drives. Renaming needs a small add-on that is allowed to change names there. It can't delete or overwrite your files."), why("renaming"),
     d.renaming === "off" && h("p", {}, "On your server, open the file .env in Shelfgap's folder. Add rename to the line COMPOSE_PROFILES, for example:"), d.renaming === "off" && h("pre", {}, "COMPOSE_PROFILES=health,rename"), d.renaming === "off" && h("p", {}, "Then run this there, and reload this page:"), d.renaming === "off" && h("pre", {}, "docker compose up -d")].filter(Boolean));
   const most = () => d.most[N.tab], pickedNow = () => of(N.tab).filter((t) => t.can && N.picked.has(t.key)).map((t) => t.key);
-  const tabs = h("div", { className: "tabs" }), note = h("p", { className: "soft" }), foot = h("div", { className: "bar picked" });
+  const tabs = h("div", { className: "tabs" }), note = h("p", { className: "soft" }), reasons = h("div", { className: "reasons" }), foot = h("div", { className: "bar picked" });
   const empty = h("div", { className: "empty" }, h("h1", {}, "Nothing here"), h("p", {}, "Nothing in this group."));
   const go = h("button", { className: "primary", onclick: () => fill() }), undo = d.named > 0 && h("button", { onclick: () => unfill() }, `Put ${plural(d.named, "old name")} back`);
   const chosen = () => of("episodes").filter((s) => s.use).flatMap((s) => s.episodes.map((e) => e.key));
@@ -221,11 +221,11 @@ function drawNaming(d) {
     const data = visible();
     tabs.replaceChildren(...Object.entries(TABS).filter(([k]) => k !== "renamed" || batches.length).map(([k, [text]]) => h("button", { "aria-pressed": String(N.tab === k), onclick: () => { N.tab = k; draw(); } }, `${text} ${size(k).toLocaleString()}`)));
     for (const s of picks) s.hidden = N.tab === "renamed"; // a batch can hold titles from several libraries
-    note.textContent = TABS[N.tab][1]; empty.hidden = data.length > 0; rows.el.hidden = !data.length; foot.hidden = !(N.tab === "episodes" ? data.length || undo : fixable() && size(N.tab));
+    note.replaceChildren(TABS[N.tab][1]); reasons.replaceChildren(...(N.tab === "worth" ? [why("years", "Why the year?"), why("worth", "Why two groups?")] : N.tab === "style" ? [why("worth", "Why two groups?")] : [])); empty.hidden = data.length > 0; rows.el.hidden = !data.length; foot.hidden = !(N.tab === "episodes" ? data.length || undo : fixable() && size(N.tab));
     const on = d.renaming === "on"; foot.replaceChildren(...(fixable() ? (on ? [all, none, h("span", { className: "grow" }), look] : [h("span", { className: "grow" }), turnOn]) : [all, none, undo, h("span", { className: "grow" }), go]).filter(Boolean));
     rows.set(data, 0); sync();
   };
-  $("main").replaceChildren(head(), h("div", { className: "bar" }, tabs, h("input", { type: "search", value: N.q, placeholder: "Find a title or file", "aria-label": "Find a title or file", oninput: (e) => { N.q = e.target.value; draw(); } }), ...picks, viewBar(() => rows)), h("div", { className: "bar tools" }, note), rows.el, empty, foot);
+  $("main").replaceChildren(head(), h("div", { className: "bar" }, tabs, h("input", { type: "search", value: N.q, placeholder: "Find a title or file", "aria-label": "Find a title or file", oninput: (e) => { N.q = e.target.value; draw(); } }), ...picks, viewBar(() => rows)), h("div", { className: "bar tools" }, h("div", {}, note, reasons)), rows.el, empty, foot);
   draw();
 }
 

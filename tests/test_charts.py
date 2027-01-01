@@ -1,5 +1,7 @@
 import json
+import re
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -244,3 +246,10 @@ def test_short_names_of_folders(c):
     assert got["folders"] == {"Corner Cinema": {"code": "CC", "old": [], "undo": 0}}
     c("POST", "/api/charts/move", {"charts": [x["id"] for x in got["charts"] if x["folder"] == "Corner Cinema"], "folder": "Corner"})
     assert c("GET", "/api/charts")["folders"] == {"Corner": {"code": "CC", "old": ["Corner Cinema"], "undo": 0}}
+
+
+def test_the_reasons_are_the_same_in_the_readme():
+    here = Path(__file__).parent.parent
+    words = lambda text: " ".join(text.split())  # noqa: E731
+    readme, found = words((here / "README.md").read_text()), re.findall(r'^  \w+: \["(.*?)", "(.*?)"\],$', (here / "shelfgap/static/why.js").read_text(), re.M)
+    assert len(found) >= 5 and all(f"### {title} {text}" in readme for title, text in found)

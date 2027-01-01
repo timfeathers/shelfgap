@@ -67,7 +67,7 @@ function showKept(at = 0) {
     h("div", { className: "bar" }, !top && h("button", { onclick: () => { Object.assign(K, { folder: null, q: "" }); showKept(); } }, "‹ All folders"), h("h1", { className: "wide" }, top ? plural(S.charts.length, "kept list") : `📁 ${K.folder}`), !top && K.folder && h("button", { onclick: () => editFolder(K.folder) }, "Edit folder"),
       h("input", { type: "search", value: K.q, placeholder: "Find a list", "aria-label": "Find a list", oninput: (e) => { K.q = e.target.value; redraw(); } }),
       h("select", { "aria-label": "Which lists", onchange: (e) => { K.show = e.target.value; redraw(); } }, [["", "All lists"], ["plex", "In Plex"], ["not", "Not in Plex"]].map(([v, t]) => h("option", { value: v, selected: K.show === v }, t)))),
-    rows.el, none, h("div", { className: "bar picked" }, h("button", { onclick: () => tick(under(visible()), true) }, "Select all"), h("button", { onclick: () => { K.picked.clear(); tick([], false); } }, "Select none"), note, move, more, make)]
+    top && h("div", { className: "bar tools" }, why("kept", "Why keep lists here?")), rows.el, none, h("div", { className: "bar picked" }, h("button", { onclick: () => tick(under(visible()), true) }, "Select all"), h("button", { onclick: () => { K.picked.clear(); tick([], false); } }, "Select none"), note, move, more, make)]
     : [h("div", { className: "empty" }, h("h1", {}, "No lists yet"), h("p", {}, "Every list you import is kept here as it was published. You can sort them into folders, make playlists of the ones you like, or combine them all into one ranking."))]));
   if (S.charts.length) { redraw(at); say(); }
 }
@@ -103,7 +103,7 @@ function editFolder(old) {
         if (plan.names.length) previewNames(to, code.value.trim(), plan); else toast("Saved.");
       });
     } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, "Edit folder"), h("label", { className: "field" }, "Name of the folder", name), h("label", { className: "field" }, "Short name, in front of each playlist in Plex. Plex often shows only the start of a name.", code), example,
+  } }, h("h2", {}, "Edit folder"), h("label", { className: "field" }, "Name of the folder", name), h("label", { className: "field" }, "Short name, in front of each playlist in Plex. Plex often shows only the start of a name.", code), why("codes"), example,
   f.undo > 0 && h("button", { type: "button", onclick: () => oldNames(old) }, `Put ${plural(f.undo, "old name")} back`), error, h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   code.focus(); code.select();
 }
@@ -155,7 +155,7 @@ function makePlaylists(list) {
     let n = 0, was = 0;
     await attempt(async () => { for (const c of todo) { const r = await api(`/api/charts/${c.id}/playlist`, "POST", { title: made.get(c) }, `Making ${(n + 1).toLocaleString()} of ${todo.length.toLocaleString()} in Plex…`); was += !!r.already; K.picked.delete(c.id); n++; } });
     await reloadKept(); if (n) toast(n === todo.length ? [n > was && `Made ${plural(n - was, "playlist")} in Plex.`, was && `${was.toLocaleString()} ${was === 1 ? "was" : "were"} there already, so no second copy was made.`].filter(Boolean).join(" ") : `Made ${n.toLocaleString()} of ${plural(todo.length, "playlist")}, then it stopped. The rest is still ticked.`);
-  }, example, skipped && h("p", { className: "soft", style: "margin:0" }, `Left out: ${skipped}.`), episodes > 0 && h("p", { className: "soft", style: "margin:0" }, `A playlist holds episodes, not whole shows. The TV shows on ${todo.length === 1 ? "it" : "them"} bring ${plural(episodes, "episode")}.`),
+  }, folder && why("codes"), example, skipped && h("p", { className: "soft", style: "margin:0" }, `Left out: ${skipped}.`), episodes > 0 && h("p", { className: "soft", style: "margin:0" }, `A playlist holds episodes, not whole shows. The TV shows on ${todo.length === 1 ? "it" : "them"} bring ${plural(episodes, "episode")}.`),
   h("p", { className: "soft", style: "margin:0" }, "Titles you're missing are remembered with each playlist, so you can add them when you have them."));
   if (coded.length === todo.length) { input.closest("label").hidden = true; $("dialog").querySelector("button.primary").focus(); }
 }
