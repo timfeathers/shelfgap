@@ -13,7 +13,7 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from . import episodes as eps
 from . import drives as disks
 from . import __version__
-from . import charts, cleanup, importer, listing, mistakes, moving, naming, offers, people, records, saved, several, surprise, titles, toplist, twins, wanted, webpage
+from . import charts, cleanup, fronts, importer, listing, mistakes, moving, naming, offers, people, records, saved, several, surprise, titles, toplist, twins, wanted, webpage
 from .auth import Auth
 from .filters import Filters
 from .plex import PinSignIn, Plex, PlexError, SignInNeeded
@@ -1092,7 +1092,90 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             mine = {x["key"] for x in found[c["id"]] if x["key"]}
             del c["rows"]
             out.append({**c, "have": len(mine), "unsure": sum(bool(x["keys"]) for x in found[c["id"]]), "episodes": sum(episodes.get(k, 0) for k in mine)})
-        return jsonify(charts=out)
+        named = folder_codes()
+        return jsonify(charts=out, folders={f: {"code": named[f].get("code"), "old": named[f].get("old", []), "undo": len((named[f].get("undo") or {}).get("names", []))} for f in {c["folder"] for c in out} if f in named})
+
+    # Each folder can have a short name, for in front of the playlists made from it: {folder: {code, old, undo}}
+
+    def folder_codes():
+        return json.loads(store.get("folders", "{}"))
+
+    def known_fronts(kept):
+        return fronts.known(folder_codes(), {c["folder"] for c in kept if c["folder"]})
+
+    def code_of(data, kept):
+        folder, code = folder_of(data), fronts.tidy(data.get("code"))
+        if not any(c["folder"] == folder for c in kept) or not folder:
+            raise ValueError("That folder isn't there any more. Reload the page.")
+        if len(code) > fronts.LONGEST:
+            raise ValueError(f"Keep the short name to {fronts.LONGEST} characters, or it hides the names again.")
+        used = {c["folder"] for c in kept}
+        other = next((f for f, x in folder_codes().items() if code and f != folder and f in used and fronts.tidy(x.get("code")).casefold() == code.casefold()), None)
+        if other:
+            raise ValueError(f"{other} has the short name {code} already. Choose another one.")
+        return folder, code
+
+    def set_code(folder, **change):
+        named = folder_codes()
+        named[folder] = {**named.get(folder, {}), **change}
+        store.set("folders", json.dumps(named))
+
+    @app.post("/api/folders/plan")
+    def plan_names():
+        """What a short name would change in Plex. Changes nothing."""
+        kept = store.charts()
+        folder, code = code_of(body(), kept)
+        rows, left, _ = fronts.plan(kept, folder, plex().playlists(), code, known_fronts(kept))
+        return jsonify(names=rows, left=left)
+
+    @app.post("/api/folders/code")
+    def choose_code():
+        folder, code = code_of(body(), store.charts())
+        with write_lock:
+            set_code(folder, code=code)
+        return jsonify(ok=True)
+
+    @app.post("/api/folders/rename")
+    def rename_playlists():
+        """Set the short name and give some of the folder's playlists their new name. The browser asks again until none are left."""
+        with write_lock:
+            kept = store.charts()
+            folder, code = code_of(body(), kept)
+            rows, _, seen = fronts.plan(kept, folder, plex().playlists(), code, known_fronts(kept))
+            was = folder_codes().get(folder, {})
+            undo = was.get("undo") if (was.get("undo") or {}).get("code") == code else None
+            undo = undo or {"code": code, "was": was.get("code"), "names": []}
+            old = list(dict.fromkeys([*was.get("old", []), *([was["code"]] if was.get("code") else []), *seen]))
+            set_code(folder, code=code, old=[x for x in old if x != code][-20:])
+            try:
+                for r in rows[:20]:
+                    plex().edit("playlist", r["key"], title=r["want"])
+                    undo["names"].append([r["key"], r["now"], r["want"]])
+                    store.chart_use(r["chart"], "playlist", r["key"])
+            finally:
+                if undo["names"]:
+                    set_code(folder, undo=undo)
+        return jsonify(done=len(rows[:20]), left=len(rows[20:]))
+
+    @app.post("/api/folders/undo")
+    def undo_names():
+        """Put some of the old names back, except where you changed the name since."""
+        folder = folder_of(body())
+        with write_lock:
+            was = folder_codes().get(folder, {})
+            undo = was.get("undo")
+            if not undo:
+                raise ValueError("The old names are back already.")
+            there = {p["key"]: p["title"] for p in plex().playlists()}
+            some = undo["names"][-20:]
+            for key, old, new in some:
+                if there.get(key) == new:
+                    plex().edit("playlist", key, title=old)
+            undo["names"] = undo["names"][:-20]
+            done = not undo["names"]
+            old = was.get("old", []) + ([was["code"]] if was.get("code") else [])
+            set_code(folder, **({"undo": None, "code": undo["was"], "old": old} if done else {"undo": undo}))
+        return jsonify(done=len(some), left=len(undo["names"]))
 
     def one_chart(number):
         found = next((c for c in store.charts(rows=True) if c["id"] == number), None)
@@ -1134,7 +1217,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             if linked:  # made from another window meanwhile
                 return jsonify(key=linked, titles=there[linked]["count"], already=True)
             fits, _ = usable("playlist", keys)
-            key = same_playlist(title, fits, there.values())
+            key = same_playlist(title, fits, there.values(), known_fronts(store.charts()))
             already = key is not None
             if already:  # an earlier import made it, so it only needs what it lacks
                 plex().add("playlist", key, fits)
@@ -1146,10 +1229,10 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             store.chart_use(number, "playlist", key)
         return jsonify(key=key, titles=len(keys), already=already), 200 if already else 201
 
-    def same_playlist(title, keys, lists, exact=False):
+    def same_playlist(title, keys, lists, known=None, exact=False):
         """The newest playlist that has this name and these titles already, or most of them."""
         for x in sorted(lists, key=lambda x: -x["key"]):
-            if not x["smart"] and importer.fold(x["title"]) == importer.fold(title):
+            if not x["smart"] and fronts.plain(x["title"], known or {}) == fronts.plain(title, known or {}):
                 have = [r["key"] for r in plex().rows("playlist", x["key"])]
                 if have == keys if exact else twins.very_alike(have, keys):
                     return x["key"]
@@ -1157,7 +1240,16 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     @app.post("/api/charts/move")
     def move_charts():
-        store.charts_move(ints(body().get("charts")), folder_of(body()))
+        moved, folder = ints(body().get("charts")), folder_of(body())
+        with write_lock:
+            before = {c["folder"] for c in store.charts() if c["id"] in moved} - {"", folder}
+            store.charts_move(moved, folder)
+            left, named = {c["folder"] for c in store.charts()}, folder_codes()
+            if len(before) == 1 and not before & left and folder:  # the folder got another name, and keeps its short one
+                old = before.pop()
+                was = named.pop(old, {})
+                named[folder] = {**was, **named.get(folder, {}), "old": [*was.get("old", []), old, *named.get(folder, {}).get("old", [])][-20:]}
+                store.set("folders", json.dumps(named))
         return jsonify(ok=True)
 
     @app.post("/api/charts/drop")
@@ -1343,10 +1435,11 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
     @app.get("/api/twins")
     def show_twins():
         kept, refreshed = store.charts(rows=True), {r["list"] for r in recipes()}
-        found = twins.maybe([x for x in plex().playlists() if not x["smart"]])
+        known = known_fronts(kept)
+        found = twins.maybe([{**x, "name": fronts.plain(x["title"], known)} for x in plex().playlists() if not x["smart"]])
         inside = plex().contents([x["key"] for x in found])
-        slim = lambda groups: [[{k: v for k, v in x.items() if k != "items"} | {"count": len(x["items"])} for x in g] for g in groups]  # noqa: E731
-        return jsonify(playlists=slim(twins.playlists([{"key": x["key"], "title": x["title"], "at": x["changed"], "items": inside[x["key"]], "fixed": x["key"] in refreshed} for x in found],
+        slim = lambda groups: [[{k: v for k, v in x.items() if k not in ("items", "name")} | {"count": len(x["items"])} for x in g] for g in groups]  # noqa: E731
+        return jsonify(playlists=slim(twins.playlists([{"key": x["key"], "title": x["title"], "name": x["name"], "at": x["changed"], "items": inside[x["key"]], "fixed": x["key"] in refreshed} for x in found],
                                                       {c["folder"] for c in kept})), kept=slim(twins.kept(kept)))
 
     @app.post("/api/twins/drop")

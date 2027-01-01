@@ -166,8 +166,9 @@ heading. If it was one list after all, press **It's one list**.
 ### Kept lists and the combined ranking
 
 **Kept lists** has every list you imported as it was published, with its name, link and date. They stay in Shelfgap, in
-folders if you like, and don't fill up Plex. Tick the ones you want there and press **Make playlists in Plex**. You can put
-the same words in front of each name, so they stay together. **More** takes them out of Plex again.
+folders if you like, and don't fill up Plex. Tick the ones you want there and press **Make playlists in Plex**. Each
+folder has a short name, such as CC, that stands in front of its playlists, so they stay together and you can still read the
+rest below a poster. Press **Edit** at a folder to change it: you see the new names first, and can put the old ones back. **More** takes them out of Plex again.
 The side panel shows the playlists of a folder as one line that you can open. Plex itself has no folders for playlists, so
 there only the words in front of the names keep them together.
 

@@ -7,8 +7,9 @@ from .importer import fold
 from .saved import _mark
 
 
-def _name(title):
-    return fold(title) or title.strip().casefold()
+def _name(x):
+    """What to go by: the name as the app gives it, with the same words in front for the same folder, or the title."""
+    return x.get("name") or fold(x["title"]) or x["title"].strip().casefold()
 
 
 def _tails(name):
@@ -31,7 +32,7 @@ def maybe(lists):
     """Those whose name is the name, or the end of the name, of another one. Only these have to be read from Plex."""
     named, out = {}, {}
     for x in lists:
-        named.setdefault(_name(x["title"]), []).append(x)
+        named.setdefault(_name(x), []).append(x)
     for name, some in named.items():
         ends = [x for t in _tails(name) for x in named.get(t, [])]
         if len(some) > 1 or ends:
@@ -43,7 +44,7 @@ def _groups(lists, named=False):
     """The copies among the lists, the first being the one to keep. named: their names have to be the same too."""
     out = []
     for x in lists:
-        home = next((g for g in out if (not named or _name(g[0]["title"]) == _name(x["title"])) and alike(g[0]["items"], x["items"])), None)
+        home = next((g for g in out if (not named or _name(g[0]) == _name(x)) and alike(g[0]["items"], x["items"])), None)
         home.append(x) if home else out.append([x])
     return out
 
@@ -57,14 +58,14 @@ def _told(group, copies=True):
 
 
 def _sorted(groups):
-    return sorted(groups, key=lambda g: _name(g[0]["title"]))
+    return sorted(groups, key=lambda g: _name(g[0]))
 
 
 def playlists(lists, folders=()):
     """Groups of playlists with one name: [{key, title, items, fixed, copy, more, less}]. The newest is kept, or one that refreshes by itself."""
     named = {}
     for x in lists:
-        named.setdefault(_name(x["title"]), []).append(x)
+        named.setdefault(_name(x), []).append(x)
     folders = {fold(f) for f in folders if f}
     for name in sorted(named, key=len, reverse=True):
         for tail in _tails(name):

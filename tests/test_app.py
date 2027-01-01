@@ -529,3 +529,31 @@ def test_playlists_are_not_made_twice(c, lib):
     assert c.keys("playlist", back) == keys
     c.call("DELETE", f"/api/lists/playlist/{back}")
     c.call("DELETE", f"/api/charts/{chart}")
+
+
+def test_a_new_short_name_renames_the_playlists(c, lib):
+    movies, ids, lists = lib["movies"][:4], [], []
+    for n, m in enumerate(movies[:2]):
+        ids.append(c.call("POST", "/api/charts", {"name": f"Code test {n}", "folder": "Corner Cinema", "rows": [{"title": x["title"], "year": x["year"], "got": x["key"]} for x in (m, movies[2])]})["id"])
+        lists.append(c.make(kind="playlist", title=f"The Corner Cinema Collection: Code test {n}", items=[m["key"], movies[2]["key"]])["key"])
+        c.call("POST", "/api/charts/use", {"charts": ids[-1:], "kind": "playlist", "key": lists[-1], "on": True})
+    title = lambda key: c.call("GET", f"/api/lists/playlist/{key}")["title"]  # noqa: E731
+    ask = {"folder": "Corner Cinema", "code": "CC"}
+    assert [r["want"] for r in c.call("POST", "/api/folders/plan", ask)["names"]] == ["CC Code test 0", "CC Code test 1"]
+    assert title(lists[0]).startswith("The")
+    assert c.call("POST", "/api/folders/rename", ask) == {"done": 2, "left": 0}
+    assert title(lists[0]) == "CC Code test 0" and c.call("POST", "/api/folders/plan", ask)["names"] == []
+    # A copy with the old name is still seen as one, and isn't made again.
+    copy = c.make(kind="playlist", title="The Corner Cinema Collection: Code test 0", items=[movies[0]["key"], movies[2]["key"]])["key"]
+    assert [x["key"] for g in c.call("GET", "/api/twins")["playlists"] for x in g if x["key"] in (copy, lists[0])] == [copy, lists[0]]
+    c.call("POST", "/api/charts/use", {"charts": ids[:1], "kind": "playlist", "key": lists[0], "on": False})
+    c.call("DELETE", f"/api/lists/playlist/{copy}")
+    c.call("PATCH", f"/api/lists/playlist/{lists[1]}", {"title": "Mine now"})
+    assert c.call("POST", f"/api/charts/{ids[0]}/playlist", {"title": "Corner Cinema Code test 0"})["key"] == lists[0]
+    assert c.call("GET", "/api/charts")["folders"]["Corner Cinema"]["undo"] == 2
+    assert c.call("POST", "/api/folders/undo", ask) == {"done": 2, "left": 0}
+    assert (title(lists[0]), title(lists[1])) == ("The Corner Cinema Collection: Code test 0", "Mine now")
+    got = c.call("GET", "/api/charts")["folders"]["Corner Cinema"]
+    assert got["undo"] == 0 and got["code"] is None
+    c.call("POST", "/api/folders/undo", ask, 400)
+    c.call("POST", "/api/charts/drop", {"charts": ids})

@@ -3,7 +3,7 @@
 const LEAN = { even: "Balanced", many: "Favor being on many lists", high: "Favor high places" };
 const R = { data: null, tab: "all", have: "", lean: "even", q: "", take: 100, at: 0, folder: null, off: new Set((() => { try { return JSON.parse(localStorage.getItem("sources-off")) || []; } catch { return []; } })()) };
 const onDay = (at) => (at ? new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "");
-const loadCharts = async () => { S.charts = (await api("/api/charts")).charts; };
+const loadCharts = async () => { const d = await api("/api/charts"); S.charts = d.charts; S.folders = d.folders; };
 const chartsOf = (l) => S.charts.filter((c) => c.lists.some((x) => same(x, l)));
 const chartName = (c) => (c.link ? h("a", { href: c.link, target: "_blank", rel: "noopener noreferrer" }, c.name) : c.name);
 const chartFacts = (c) => [plural(c.count, "title"), c.ranked ? "in order" : "no order", c.at ? `imported ${onDay(c.at)}` : "imported before sources were kept apart"];

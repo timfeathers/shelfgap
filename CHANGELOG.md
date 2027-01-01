@@ -1,5 +1,11 @@
 # Changes
 
+## 1.12.0
+
+- **Short names for folders:** a folder of kept lists can have a short name, such as CC, which stands in front of each playlist made from it. Plex often shows only the start of a name, so the part that matters is visible again.
+- Changing the short name renames the playlists that are in Plex already, whatever stood in front of them. You see the new names first, and you can put the old ones back later too.
+- **Duplicate lists** also recognizes copies that have another name for the same folder in front.
+
 ## 1.11.1
 
 - **Duplicate lists**, in the Settings menu, shows playlists and kept lists that you have twice. The newest copy of each stays, you choose which others go, and Undo or Recently deleted brings them back.

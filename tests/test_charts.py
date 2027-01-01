@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from shelfgap import charts, importer, listing, twins
+from shelfgap import charts, fronts, importer, listing, twins
 from shelfgap.app import create_app
 from shelfgap.importer import parse, read
 from shelfgap.store import Store
@@ -215,3 +215,32 @@ def test_kept_lists_that_are_there_twice(c):
     assert [(t["kind"], t["title"], t["count"]) for t in c("GET", "/api/trash")["trash"]] == [("kept", "Ada", 2)]
     back = c("POST", f"/api/trash/{undo[0]}/restore", {})
     assert back["kind"] == "kept" and c("GET", f"/api/charts/{back['key']}")["folder"] == "A" and not c("GET", "/api/trash")["trash"]
+
+
+def test_short_names_in_front():
+    def chart(n, name, *keys, folder="Corner Cinema"):
+        return {"id": n, "name": name, "folder": folder, "lists": [{"kind": "playlist", "key": k} for k in keys]}
+    lists = [chart(1, "Ada Quill", 11), chart(2, "Ben Marsh", 12), chart(3, "Cleo", 13), chart(4, "Dora", 14), chart(5, "Eve"), chart(6, "Finn", 16), chart(7, "Gus", 16), chart(8, "Ada Quill", 18, folder="Other"), chart(9, "Hal")]
+    titles = {11: "The Corner Cinema Collection: Ada Quill", 12: "The Corner Cinema Collection: Ben Marsh", 13: "The Corner Cinema Collection: Cleopatra", 14: "For rainy days", 15: "Corner Cinema - Eve",
+              16: "Both", 18: "Other: Ada Quill", 19: "My Hal"}
+    plex = [{"key": k, "title": t, "smart": False} for k, t in titles.items()]
+    known = fronts.known({"Corner Cinema": {"code": None, "old": []}}, ["Corner Cinema", "Other"])
+    rows, left, seen = fronts.plan(lists, "Corner Cinema", plex, "CC", known)
+    assert [(r["key"], r["want"], r["chart"]) for r in rows] == [(11, "CC Ada Quill", 1), (12, "CC Ben Marsh", 2), (13, "CC Cleopatra", 3), (15, "CC Eve", 5)]
+    assert left == ["For rainy days"] and seen == ["The Corner Cinema Collection"]
+    known = fronts.known({"Corner Cinema": {"code": "CC", "old": seen}}, ["Corner Cinema"])
+    assert {fronts.plain(t, known) for t in ("CC Ada", "the corner cinema collection: Ada", "Corner Cinema: Ada")} == {"corner cinema ada"}
+    assert fronts.plain("CCs Ada", known) == "ccs ada"
+
+
+def test_short_names_of_folders(c):
+    for folder in ("Corner Cinema", "Other"):
+        c("POST", "/api/charts", {"name": folder + " list", "folder": folder, "rows": [{"title": "Lost River"}]})
+    c("POST", "/api/folders/code", {"folder": "Corner Cinema", "code": " CC "})
+    c("POST", "/api/folders/code", {"folder": "Other", "code": "cc"}, 400)
+    c("POST", "/api/folders/code", {"folder": "Nowhere", "code": "N"}, 400)
+    c("POST", "/api/folders/code", {"folder": "Other", "code": "far too long to read"}, 400)
+    got = c("GET", "/api/charts")
+    assert got["folders"] == {"Corner Cinema": {"code": "CC", "old": [], "undo": 0}}
+    c("POST", "/api/charts/move", {"charts": [x["id"] for x in got["charts"] if x["folder"] == "Corner Cinema"], "folder": "Corner"})
+    assert c("GET", "/api/charts")["folders"] == {"Corner": {"code": "CC", "old": ["Corner Cinema"], "undo": 0}}

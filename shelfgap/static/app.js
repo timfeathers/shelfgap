@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const S = {
   items: [], byKey: new Map(), sections: [], lists: [], tag: 0,
   view: { name: "library" }, target: null, targetKeys: new Set(),
-  picked: new Map(), lastPicked: null, open: null, libAt: 0, imported: null, saved: [], charts: [],
+  picked: new Map(), lastPicked: null, open: null, libAt: 0, imported: null, saved: [], charts: [], folders: {},
   f: plainFilters(), person: null,
 };
 
