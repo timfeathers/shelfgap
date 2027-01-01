@@ -21,7 +21,18 @@ function suggestCode(folder) {
 const listOptions = (lists, draw) => byFolder(lists).flatMap(([f, some]) => (f ? [h("optgroup", { label: f }, some.map(draw))] : some.map(draw)));
 const keptFacts = (c) => [plural(c.count, "title"), `${c.have.toLocaleString()} in your library`, c.unsure && `${c.unsure.toLocaleString()} to check`].filter(Boolean).join(" · ");
 const saveOff = () => localStorage.setItem("sources-off", JSON.stringify([...R.off]));
-const folderInput = (value, set) => h("input", { value: value || "", maxLength: 100, placeholder: "No folder", "aria-label": "Folder", list: "folders", autocomplete: "off", oninput: (e) => set(e.target.value) });
+const MAIN = "Main list (no folder)";
+/** Choose a folder: the main list first, then every folder, then a new one. leave: a folder not to offer. */
+function folderPick(value = "", leave) {
+  const name = h("input", { maxLength: 100, placeholder: "Name of the new folder", "aria-label": "Name of the new folder", autocomplete: "off", required: true, hidden: true, disabled: true });
+  const pick = h("select", { "aria-label": "Folder", onchange: () => { name.hidden = name.disabled = pick.value !== "new"; if (!name.hidden) name.focus(); } },
+    h("option", { value: "main" }, MAIN), folders().filter((f) => f !== leave).map((f) => h("option", { value: "in " + f }, `📁 ${f}`)), h("option", { value: "new" }, "＋ New folder…"));
+  if (value && folders().includes(value)) pick.value = "in " + value;
+  const box = h("div", { className: "stack" }, pick, name);
+  Object.defineProperty(box, "value", { get: () => (pick.value === "main" ? "" : pick.value === "new" ? name.value : pick.value.slice(3)) });
+  return Object.assign(box, { focus: () => pick.focus(), select: () => {} });
+}
+const folderInput = (value, set) => h("input", { value: value || "", maxLength: 100, placeholder: MAIN, "aria-label": "Folder", list: "folders", autocomplete: "off", oninput: (e) => set(e.target.value) });
 const folderNames = () => h("datalist", { id: "folders" }, folders().map((f) => h("option", { value: f })));
 
 let keptRows;
@@ -73,10 +84,10 @@ function askLine(title, label, input, yes, go, ...more) {
   input.focus(); input.select();
 }
 function moveTo(list) {
-  const input = folderInput(K.folder ?? list[0].folder, () => {});
-  askLine(`Move ${plural(list.length, "list")}`, "Folder. Type a new name to make one, or leave it empty for none.", input, "Move", async (folder) => {
-    await api("/api/charts/move", "POST", { charts: list.map((c) => c.id), folder }); closeDialog(); K.picked.clear(); K.folder = null; await reloadKept(); toast(folder ? `Moved ${plural(list.length, "list")} to ${folder}.` : `Took ${plural(list.length, "list")} out of the folder.`);
-  }, folderNames());
+  const input = folderPick("", list.every((c) => c.folder === list[0].folder) ? list[0].folder : null);
+  askLine(`Move ${plural(list.length, "list")}`, "Move to", input, "Move", async (folder) => {
+    await api("/api/charts/move", "POST", { charts: list.map((c) => c.id), folder }); closeDialog(); K.picked.clear(); K.folder = null; await reloadKept(); toast(folder ? `Moved ${plural(list.length, "list")} to ${folder}.` : `Moved ${plural(list.length, "list")} to the main list.`);
+  });
 }
 function moreFor(list) {
   const there = list.filter((c) => inPlex(c).length), counted = list.filter((c) => !R.off.has(c.id)), ids = list.map((c) => c.id);

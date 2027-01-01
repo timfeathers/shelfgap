@@ -474,7 +474,7 @@ function newList(items = [], name = "") {
   const title = h("input", { value: name, required: true, maxLength: 200 });
   const kind = h("select", { onchange: (e) => { if (e.target.value === "folder") newFolder(title.value); } }, h("option", { value: "playlist" }, "Playlist"),
     ...S.sections.filter((s) => canCollect && (!items.length || s.id === sections[0])).map((s) => h("option", { value: s.id }, `Collection in ${s.title}`)), !items.length && h("option", { value: "folder" }, "Folder for lists"));
-  const summary = h("textarea", { rows: 2 }), folder = folderInput("", () => {});
+  const summary = h("textarea", { rows: 2 }), folder = folderPick();
   const error = h("p", { className: "error", role: "alert" });
   const save = h("button", { className: "primary" }, "Create");
   dialog(h("form", { onsubmit: async (e) => {
@@ -494,7 +494,7 @@ function newList(items = [], name = "") {
       toast(`Created ${made.title}${r.added ? ` with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}` : ""}.`);
     } catch (err) { error.textContent = err.message; save.disabled = false; }
   } }, h("h2", {}, items.length ? `New list from ${plural(items.length, "title")}` : "New list"),
-  h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Folder, if you like", folder), folderNames(), h("label", { className: "field" }, "Description, if you want one", summary),
+  h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Folder", folder), h("label", { className: "field" }, "Description, if you want one", summary),
   !canCollect && h("p", { className: "soft" }, "Collections hold titles from one library, so this selection can only be a playlist."),
   error, h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), save)));
   title.focus();
@@ -688,14 +688,14 @@ async function removeRows(entries) {
   if (same(l, S.view)) await openList(l, true);
 }
 function editList(l, credit) {
-  const title = h("input", { value: l.title, required: true, maxLength: 200 }), summary = h("textarea", { rows: 4, value: l.summary }), was = folderFor(l), folder = folderInput(was, () => {});
+  const title = h("input", { value: l.title, required: true, maxLength: 200 }), summary = h("textarea", { rows: 4, value: l.summary }), was = folderFor(l), folder = folderPick(was);
   const error = h("p", { className: "error", role: "alert" }), sources = creditText(l);
   const addSources = () => { const old = summary.value.replace(/\s*Sources: [^]*$/, ""); summary.value = (old ? old + "\n\n" : "") + sources; };
   if (credit) addSources();
   dialog(h("form", { onsubmit: async (e) => {
     e.preventDefault();
     try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); const there = S.lists.find((x) => same(x, l)); if (there) there.title = title.value.trim(); drawSide(); if (folderNamed(folder.value) !== was) await place([[folderNamed(folder.value), [l]]]); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Folder, if you like", folder), folderNames(), h("label", { className: "field" }, "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
+  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Folder", folder), h("label", { className: "field" }, "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
   h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   title.focus();
 }

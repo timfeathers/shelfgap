@@ -167,7 +167,7 @@ heading. If it was one list after all, press **It's one list**.
 
 Keep playlists and collections together in folders. Press **New folder** under Playlists in the side panel, then **Add
 lists**. Click a folder to see what is in it, to move lists or take them out, and to change its name. You can also drag lists onto a folder,
-or onto Playlists to take them out. Ctrl or Shift and a click choose several. A playlist made from
+or onto "Main list (no folder)" to take them out. Ctrl or Shift and a click choose several. A playlist made from
 a kept list starts in the folder of that list. Deleting a folder keeps its lists.
 
 ### Kept lists and Most listed

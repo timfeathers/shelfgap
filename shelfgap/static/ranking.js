@@ -23,11 +23,11 @@ function openTab(id) {
 const importPage = (tab) => (tab === "sources" ? showKept() : tab === "ranking" ? showRanking() : showImport());
 
 function editChart(c, then) {
-  const name = h("input", { value: c.name, required: true, maxLength: 200 }), folder = folderInput(c.folder, () => {}), link = h("input", { value: c.link, inputMode: "url", placeholder: "https://…" }), ranked = h("input", { type: "checkbox", checked: c.ranked }), error = h("p", { className: "error", role: "alert" });
+  const name = h("input", { value: c.name, required: true, maxLength: 200 }), folder = folderPick(c.folder), link = h("input", { value: c.link, inputMode: "url", placeholder: "https://…" }), ranked = h("input", { type: "checkbox", checked: c.ranked }), error = h("p", { className: "error", role: "alert" });
   dialog(h("form", { onsubmit: async (e) => {
     e.preventDefault(); error.textContent = "";
     try { await holding(async () => { await api(`/api/charts/${c.id}`, "PATCH", { name: name.value, folder: folder.value, link: link.value, ranked: ranked.checked }); await loadCharts(); closeDialog(); then(); }); } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, "Edit list"), h("label", { className: "field" }, "Name", name), h("label", { className: "field" }, "Folder", folder), folderNames(), h("label", { className: "field" }, "Link, if there is one", link),
+  } }, h("h2", {}, "Edit list"), h("label", { className: "field" }, "Name", name), h("label", { className: "field" }, "Folder", folder), h("label", { className: "field" }, "Link, if there is one", link),
   h("label", { className: "check" }, ranked, "The titles are in order, best first"), error, h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   name.focus();
 }
@@ -122,7 +122,7 @@ function listFromRanking(titles, d, tab) {
   const im = { name: first, charts: d.charts.map((c) => c.id), show: "all", left: [], folder: "",
     about: `${what}, from ${plural(d.charts.length, "list")} on ${new Date().toLocaleDateString(undefined, { dateStyle: "medium" })}.`,
     rows: titles.map((t, n) => ({ title: t.title, year: t.year, imdb: t.imdb, tmdb: t.tmdb, kind: t.kind, original: t.original, status: t.key ? "owned" : t.maybe ? "check" : "missing", keys: [t.key || t.maybe].filter(Boolean), key: t.key || t.maybe, use: !!t.key, n: n + 1 })) };
-  const name = h("input", { value: im.name, required: true, maxLength: 200 }), folder = folderInput("", () => {}), error = h("p", { className: "error", role: "alert" }), note = h("p", { className: "soft", style: "margin:0" }), go = h("button", { className: "primary" });
+  const name = h("input", { value: im.name, required: true, maxLength: 200 }), folder = folderPick(), error = h("p", { className: "error", role: "alert" }), note = h("p", { className: "soft", style: "margin:0" }), go = h("button", { className: "primary" });
   const kind = h("select", { onchange: () => sync() }, h("option", { value: "playlist" }, "Playlist"), S.sections.map((s) => h("option", { value: s.id }, `Collection in ${s.title}`)));
   const target = () => (kind.value === "playlist" ? { kind: "playlist" } : { kind: "collection", section: +kind.value }), unsure = im.rows.filter((r) => r.status === "check").length;
   const sync = () => {
@@ -140,7 +140,7 @@ function listFromRanking(titles, d, tab) {
     im.folder = folder.value.trim(); go.disabled = true;
     const done = busy(`Creating ${title}…`);
     try { await holding(async () => { await putImport(im, t, title); closeDialog(); }); } catch (err) { error.textContent = err.message; go.disabled = false; } finally { done(); }
-  } }, h("h2", {}, `New list with ${plural(titles.length, "title")}`), h("label", { className: "field" }, "Name", name), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Folder, if you like", folder), folderNames(), note, error,
+  } }, h("h2", {}, `New list with ${plural(titles.length, "title")}`), h("label", { className: "field" }, "Name", name), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Folder", folder), note, error,
   h("div", { className: "buttons" }, h("button", { type: "button", onclick: look }, unsure ? `Check ${plural(unsure, "title")} first` : "See the titles first"), h("span", { className: "grow" }), h("button", { type: "button", onclick: closeDialog }, "Cancel"), go)));
   sync(); name.focus(); name.select();
 }

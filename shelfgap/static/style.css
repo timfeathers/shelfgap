@@ -38,7 +38,7 @@ header { overflow-x: auto; white-space: nowrap; display: flex; align-items: cent
 #menu { display: none; }
 #sync { min-width: 60px; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
 #layout { flex: 1; display: flex; min-height: 0; }
-aside { width: var(--side, 300px); flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); }
+aside { width: var(--side, 300px); flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); position: relative; }
 .side-top { display: flex; gap: 8px; padding: 12px 12px 6px; }
 .side-tools { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px 4px; padding: 0 12px 8px; font-size: 13px; border-bottom: 1px solid var(--line); }
 .side-tools > * { grid-column: span 3; }
@@ -371,3 +371,6 @@ details > summary { cursor: pointer; padding: 8px 0; }
 .dragging, .dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .drop, #lists h3.drop .fold { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
 .list.chosen { background: var(--tint); box-shadow: inset 3px 0 var(--accent); }
+.spots { position: absolute; inset: 0 0 auto; z-index: 3; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.spots > div { flex: 1; display: grid; place-items: center; border: 2px dashed var(--line); border-radius: 8px; color: var(--soft); font-weight: 600; }
+.spots > .drop { border-color: var(--accent); background: var(--tint); color: var(--text); outline: none; }

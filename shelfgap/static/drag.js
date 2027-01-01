@@ -1,7 +1,7 @@
 "use strict";
 // Dragging playlists and collections to folders, from the side panel or a folder's page. This uses the pointer instead of the
 // browser's own dragging, because Firefox doesn't let you drag from a button. On touch screens a finger scrolls, as always.
-const DG = { from: null, lists: null, x: 0, y: 0, ghost: null, over: null, timer: 0 };
+const DG = { from: null, lists: null, x: 0, y: 0, ghost: null, spots: null, over: null, timer: 0 };
 const picks = new Set(); // what you chose in the side panel with Ctrl or Shift, by id
 let pickedLast = null;
 const listById = (id) => S.lists.find((l) => listId(l) === id);
@@ -23,26 +23,28 @@ function dragStart() {
   DG.folders = byFolder(DG.lists).map(([f]) => f);
   document.body.classList.add("dragging"); getSelection().removeAllRanges();
   DG.ghost = h("div", { className: "ghost", "aria-hidden": "true" }, DG.lists.length === 1 ? DG.lists[0].title : plural(DG.lists.length, "list")); document.body.append(DG.ghost);
+  // The heading and the other folders may be scrolled away, so these stand at the top of the panel meanwhile.
+  DG.spots = h("div", { className: "spots", style: `height:${$("lists").offsetTop}px` }, DG.folders.some(Boolean) && h("div", { "data-drop": "" }, MAIN), h("div", { "data-drop-new": "" }, "＋ New folder")); $("side").append(DG.spots);
   DG.timer = setInterval(() => { // near the top or bottom the side panel scrolls along
     const nav = $("lists"), b = nav.getBoundingClientRect();
     if (DG.x < b.left || DG.x > b.right) return;
-    const d = DG.y < b.top + 40 ? -12 : DG.y > b.bottom - 40 ? 12 : 0; if (d) { nav.scrollTop += d; dragOver(); }
+    const d = DG.y < b.top ? 0 : DG.y < b.top + 40 ? -12 : DG.y > b.bottom - 40 ? 12 : 0; if (d) { nav.scrollTop += d; dragOver(); }
   }, 30);
 }
 /** The folder under the pointer: its name, "" for the lists without one, or null. */
 function dragOver() {
   DG.ghost.style.transform = `translate(${DG.x + 12}px, ${DG.y + 8}px)`;
-  const at = document.elementFromPoint(DG.x, DG.y)?.closest("#lists [data-drop], #lists [data-drop-new]");
+  const at = document.elementFromPoint(DG.x, DG.y)?.closest("#side [data-drop], #side [data-drop-new]");
   const over = !at ? null : "dropNew" in at.dataset ? { fresh: true } : { folder: at.dataset.drop };
   DG.over = over && (over.fresh || DG.folders.some((f) => f !== over.folder)) ? over : null;
   for (const x of document.querySelectorAll(".drop")) x.classList.remove("drop");
   if (!DG.over) return;
-  const mark = over.fresh ? [at] : [...document.querySelectorAll(over.folder ? "#lists .dir" : "#lists h3[data-drop]")].filter((x) => x.dataset.drop === over.folder);
+  const mark = over.fresh ? [at] : [...document.querySelectorAll(over.folder ? "#lists .dir" : "#lists h3[data-drop], .spots [data-drop]")].filter((x) => x.dataset.drop === over.folder);
   for (const x of mark) x.classList.add("drop");
 }
 function dragEnd(drop) {
   const { lists, over } = DG;
-  clearInterval(DG.timer); DG.ghost?.remove(); document.body.classList.remove("dragging");
+  clearInterval(DG.timer); DG.ghost?.remove(); DG.spots?.remove(); document.body.classList.remove("dragging");
   for (const x of document.querySelectorAll(".drop")) x.classList.remove("drop");
   Object.assign(DG, { from: null, lists: null, ghost: null, over: null });
   if (!drop || !over || !lists) return;

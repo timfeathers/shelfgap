@@ -38,7 +38,7 @@ function showFolder(folder, at = 0) {
   const tick = (list, on) => { for (const l of list) on ? F.picked.add(listId(l)) : F.picked.delete(listId(l)); rows.paint(); say(); };
   const rows = folderRows = new Rows((x) => h("div", { "data-drag": listId(x), className: "row" + (F.picked.has(listId(x)) ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: F.picked.has(listId(x)), "aria-label": `Choose ${x.title}`, "data-f": "c" + listId(x), onchange: (e) => tick([x], e.target.checked) })),
     h("div", { className: "what" }, h("button", { className: "t", "data-f": "k" + listId(x), onclick: () => openList(x) }, x.title), h("div", { className: "s" }, `${whatIs(x)} · ${sizeOf(x)}`))), { plain: true });
-  const note = h("span", { className: "grow soft" }), out = h("button", { onclick: () => putIn(chosen(), "") }, "Take out of folder"), move = h("button", { onclick: () => moveLists(chosen()) }, "Move to another folder");
+  const note = h("span", { className: "grow soft" }), out = h("button", { onclick: () => putIn(chosen(), "") }, "Move to main list"), move = h("button", { onclick: () => moveLists(chosen()) }, "Move…");
   const say = () => { const n = chosen().length; note.textContent = n ? `${plural(n, "list")} chosen` : ""; move.disabled = out.disabled = !n; };
   const add = () => h("button", { className: "primary", onclick: () => addLists(folder) }, "Add lists"), none = h("div", { className: "empty", hidden: true });
   const draw = (n = 0) => { const data = visible(); rows.el.hidden = !data.length; none.hidden = data.length > 0; none.replaceChildren(...(all.length ? [h("p", {}, "No list here has that in its name.")] : [h("h1", {}, "This folder is empty"), h("p", {}, "Add the playlists and collections you want to keep together."), add()])); rows.set(data, n); };
@@ -63,7 +63,7 @@ function addLists(folder) {
   draw(); find.focus();
 }
 function moveLists(list) {
-  askLine(`Move ${plural(list.length, "list")}`, "Folder. Choose one, or type a new name to make one.", folderInput("", () => {}), "Move", async (folder) => { if (!folder) throw new Error("Give the folder a name."); closeDialog(); await putIn(list, folder); }, folderNames());
+  askLine(`Move ${plural(list.length, "list")}`, "Move to", folderPick("", new Set(list.map(folderFor)).size === 1 ? folderFor(list[0]) : null), "Move", async (folder) => { closeDialog(); await putIn(list, folder); });
 }
 /** Moves show at once, while the server still works on them: S.placed and S.folders are what it last said, here in MV, with the open moves on top. */
 const MV = { placed: {}, folders: {}, open: [], log: [], queue: Promise.resolve() };
@@ -92,7 +92,7 @@ async function place(groups) {
 const folderNamed = (name) => { const as = name.trim().replace(/\s+/g, " "); return folders().find((f) => f.toLowerCase() === as.toLowerCase()) ?? as; };
 const putIn = (list, name) => attempt(async () => {
   const to = folderNamed(name), before = byFolder(list), what = list.length === 1 ? list[0].title : plural(list.length, "list");
-  const text = to ? `Moved ${what} to ${to}.` : `Took ${what} out of the folder.`, undo = ["Undo", async () => { toast("Moved back."); await place(before); }];
+  const text = to ? `Moved ${what} to ${to}.` : `Moved ${what} to the main list.`, undo = ["Undo", async () => { toast("Moved back."); await place(before); }];
   F.picked.clear(); toast(text, ...undo);
   await place([[to, list]]);
   const last = MV.log.length, code = S.folders[to]?.code; if (!code) return;
@@ -101,7 +101,7 @@ const putIn = (list, name) => attempt(async () => {
   if (MV.log.length === last && MV.log.at(-1).list === list && plan.names.some((r) => moved.has(`playlist/${r.key}`))) toast(text, ...undo, [`Put ${code} in front of the names`, () => previewNames(to, code, plan)]);
 });
 async function deleteFolder(folder) {
-  if (!(await ask(`Delete the folder ${folder}?`, "Its lists stay. They move out of the folder.", "Delete folder", true))) return;
+  if (!(await ask(`Delete the folder ${folder}?`, "Its lists stay. They move to the main list.", "Delete folder", true))) return;
   await attempt(async () => {
     await MV.queue; await api("/api/folders/drop", "POST", { folder });
     const was = [MV.placed, MV.folders, S.charts];
@@ -114,7 +114,7 @@ async function deleteFolder(folder) {
 
 /** The name of a folder, and the short name that stands in front of the playlists made from its kept lists. */
 function editFolder(old) {
-  const f = S.folders[old] || {}, name = folderInput(old, () => {}), code = h("input", { value: f.code ?? (S.charts.some((c) => c.folder === old) ? suggestCode(old) : ""), maxLength: 12, autocomplete: "off" }), error = h("p", { className: "error", role: "alert" });
+  const f = S.folders[old] || {}, name = Object.assign(folderInput(old, () => {}), { placeholder: "" }), code = h("input", { value: f.code ?? (S.charts.some((c) => c.folder === old) ? suggestCode(old) : ""), maxLength: 12, autocomplete: "off" }), error = h("p", { className: "error", role: "alert" });
   const some = S.charts.filter((c) => c.folder === old), example = h("p", { className: "soft", style: "margin:0" }), show = () => { example.textContent = !some.length ? "" : `In Plex: ${names(some.map((c) => `“${withCode(code.value, c.name)}”`), 2)}`; };
   code.addEventListener("input", show); show();
   dialog(h("form", { onsubmit: async (e) => {
