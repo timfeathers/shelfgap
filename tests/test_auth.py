@@ -72,3 +72,12 @@ def test_settings_file_wins_and_guessing_stops(make):
     client = make("from the file").test_client()
     post(client, "/api/login", password="from the file")
     assert "settings file" in post(client, "/api/password", 400, password="something else")["error"]
+
+
+def test_a_page_from_before_an_update(tmp_path):
+    c = create_app(str(tmp_path), "http://localhost:1", "", "", 0).test_client()
+    now = c.get("/api/status").headers["X-Shelfgap-Version"]
+    assert f'data-version="{now}"' in c.get("/").get_data(as_text=True)
+    send = lambda page: c.post("/api/import", json={"text": "Amber Harbor (1972)"}, headers={"X-Shelfgap": page} if page else {})  # noqa: E731
+    assert [send(p).status_code for p in (now, "1", "12345", None)] == [200, 200, 409, 403]
+    assert "Reload" in send("12345").get_json()["error"]

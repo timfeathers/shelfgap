@@ -15,6 +15,7 @@
 - **Combined ranking** can be made from one folder.
 - Titles are found better on pages that put the name of the director between the number and the title.
 - Very long texts can be pasted without freezing the browser.
+- A page that was open while Shelfgap was updated now asks you to reload it, instead of showing an odd error.
 
 ## 1.8.0
 

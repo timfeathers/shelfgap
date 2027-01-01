@@ -267,8 +267,13 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 return jsonify(error="Enter your Shelfgap password again.", login=True), 401
             return redirect("/login")
         # Other websites can't set this header, so they can't make changes through your browser.
-        if request.method not in ("GET", "HEAD") and request.headers.get("X-Shelfgap") != "1":
-            return jsonify(error="Missing X-Shelfgap header"), 403
+        if request.method not in ("GET", "HEAD"):
+            page = request.headers.get("X-Shelfgap")
+            if not page:
+                return jsonify(error="Missing X-Shelfgap header"), 403
+            # A page that was open during an update doesn't understand the answers of the new version.
+            if page not in ("1", str(version())):
+                return jsonify(error="Shelfgap was updated while this page was open. Reload the page, then try again."), 409
         return None
 
     @app.errorhandler(PlexError)
@@ -444,6 +449,12 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             if asked["stamp"] != stamp:
                 asked.update(filters=Filters(plex()), stamp=stamp)
             return asked["filters"]
+
+    @app.after_request
+    def tell_version(response):
+        if request.path.startswith("/api/"):
+            response.headers["X-Shelfgap-Version"] = str(version())
+        return response
 
     @app.after_request
     def forget(response):
