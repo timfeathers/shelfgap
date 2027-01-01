@@ -14,7 +14,7 @@ RANK = r"(?:#|no\.? ?|nr\.? ?)?(\d{1,4})"
 # How a rank can be written in front of a title. The first is a list on its own; the others only count in a sequence.
 RANKED = [re.compile(rf"^{RANK}\s*[.)]\s+(\S.*)$", re.I), re.compile(r"^(?:#|no\.? ?|nr\.? ?)(\d{1,4})[\s:.)–—-]+(\S.*)$", re.I),
           re.compile(r"^(\d{1,4})\s*(?:[:–—|-]|\t)\s*(\S.*)$"), re.compile(r"^(\d{1,4})[.)](\S.*)$"), re.compile(r"^(\d{1,4})\s+(\S.*)$")]
-ALONE = re.compile(rf"^{RANK}\s*[.):]?$", re.I)
+ALONE = re.compile(rf"^(?:=\s*|t-)?{RANK}\s*[.):]?(?:\s*=|\s*[(\[]?\s*tied?\s*[)\]]?|\s*\(t\))?\s*[.):]?$", re.I)  # also "3 (tie)", "=3" and "T-3"
 BULLET = re.compile(r"^(?:[-*•·▪●–—>]|\[[ x]?\])\s+")
 MARKDOWN = re.compile(r"!?\[([^\]]*)\]\((\S*?)\)")
 BRACKET = re.compile(rf"\s*[(\[]([^()\[\]]*?)\b({YEAR})\b([^()\[\]]*)[)\]]")
@@ -221,6 +221,9 @@ class Text:
                 self.twice = {k: u for k, u in after.values() if u is not None}
                 after = {i: k for i, (k, _) in after.items()}
                 spot = True
+                number = {i: int(ALONE.match(rows[i]["text"])[1]) for i in after}
+                self.ranks = {**{k: number[i] for i, k in after.items()}, **{k: number[i] for k, (_, i) in self.ties.items()}}
+                self.twice.update({k: u for k, (u, _) in self.ties.items()})
             for i in [] if spot else alone:  # a poster's caption or a label can stand between the rank and the title
                 if i in after.values():
                     continue  # a title that is a number, such as "300"
@@ -263,18 +266,36 @@ class Text:
         Only a title does that. The name of a director or a button between them stands there once."""
         rows, found = self.rows, {}
         text = lambda k: rows[k]["body"].casefold()  # noqa: E731
+        pairs = {}
         for i, last in zip(alone, [-1, *alone]):
             above = range(i - 1, max(i - 5, last, -1), -1)
             below = range(i + 1, min(i + 5, len(rows)))
-            pair = next(((k, u) for k in below for u in above if text(k) == text(u) and k not in alone and rows[k]["kind"] != "fact"), None)
-            if pair:
-                found[i] = pair
-        said = Counter(text(k) for k, _ in found.values())  # a button or a caption comes back at other ranks too
-        found = {i: pair for i, pair in found.items() if said[text(pair[0])] == 1}
+            pairs[i] = [(k, u) for k in below for u in above if text(k) == text(u) and k not in alone and rows[k]["kind"] != "fact"]
+        said = Counter(t for p in pairs.values() for t in {text(k) for k, _ in p})  # a button or a caption comes back at other ranks too
+        for i, p in pairs.items():
+            p = [x for x in p if said[text(x[0])] == 1]
+            if p:
+                found[i] = min(p, key=lambda x: x[0] - x[1])  # two films in a row by one director say that name twice as well
         if len(found) < max(3, 0.6 * len(alone)):
             return {}
+        # Titles that share a place, such as "3 (tie)", are said twice as well, but only the first has the number.
+        self.ties, far = {}, max(3, *(k - u - 1 for k, u in found.values()))
+        for i, end in zip(alone, [*alone[1:], len(rows)]):
+            if i not in found:
+                continue
+            stop = found[end][1] if end in found else end
+            k = found[i][0] + 1
+            while k < stop:
+                low = next((n for n in range(k + 2, min(k + far + 1, stop)) if text(n) == text(k)), None) if rows[k]["kind"] not in ("rank", "fact") and len(text(k).split()) <= WORDS else None
+                if low is None or text(k) == text(found[i][0]):
+                    k += 1
+                else:
+                    self.ties[low] = (k, i)
+                    k = low + 1
         usual = Counter(k - i for i, (k, _) in found.items()).most_common(1)[0][0]
-        return {i: found.get(i) or (i + usual, None) for i in alone if i in found or i + usual < len(rows) and rows[i + usual]["kind"] in ("short", "often")}
+        apart = Counter(rows[i + 1]["gap"] for i in found).most_common(1)[0][0]  # is there an empty line below the number?
+        other = lambda i: i + usual < len(rows) and rows[i + 1]["gap"] == apart and rows[i + usual]["kind"] in ("short", "often")  # noqa: E731
+        return {i: found.get(i) or (i + usual, None) for i in alone if i in found or other(i)}
 
     def messy(self):
         """Is there more here than titles? A plain list keeps every line."""
@@ -309,9 +330,9 @@ class Text:
 
     def read(self):
         chosen = self.choose()
-        if self.messy():  # a line that is surely a title counts wherever it is
+        if self.messy() and not self.twice:  # a line that is surely a title counts wherever it is, unless the page marks them all
             for i, r in enumerate(self.rows):
-                if r["kind"] == "short" and r["hit"] == 2 and i not in chosen and i not in self.twice.values() and not (i - 1 in chosen or i + 1 in chosen):
+                if r["kind"] == "short" and r["hit"] == 2 and i not in chosen and not (i - 1 in chosen or i + 1 in chosen):
                     chosen[i] = r["body"]
         spots = sorted(chosen)
         if self.alone and spots and spots[0] < min(self.alone):  # each rank stands below its title
@@ -320,18 +341,20 @@ class Text:
         over = first == spots[0] if spots else False  # the year stands above the title
         # "Heat 1995" is only read as a title and a year if most lines look like that, or if the library agrees.
         self.bare = sum(bool(BARE.match(b)) for b in chosen.values()) >= 0.6 * len(chosen)
-        found, wins, full, seen = [], Counter(), Counter(), Counter()
-        longest, dated = 0, False
+        found, wins, full, seen, blocks = [], Counter(), Counter(), Counter(), []
         for n, i in enumerate(spots):
             end = min(spots[n + 1] if n + 1 < len(spots) else len(self.rows), i + 14)
             block = [r for r in self.rows[i + 1:end]]
+            if n + 1 == len(spots) and n >= 3:  # below the last title comes the rest of the page
+                block = block[:max(1, *map(len, blocks))]
             if over:
                 block = [self.rows[i - 1]] + (block[:-1] if n + 1 < len(spots) else block)
-            if n + 1 == len(spots) and n >= 3:  # below the last title comes the rest of the page, which has dates of its own
-                block = block[:max(longest, 1)]
-                if not dated:
-                    block = [r for r in block if r["kind"] != "short" or not _years(r["text"])]
-            longest, dated = max(longest, len(block)), dated or any(r["kind"] != "prose" and _years(r["text"]) for r in block)
+            blocks.append(block)
+        # A year below only a few of the titles is part of the text there, or the date of the page.
+        loose = lambda r: r["kind"] not in ("label", "prose") and _years(r["text"])  # noqa: E731
+        if len(spots) >= 5 and sum(any(loose(r) for r in b) for b in blocks) < len(spots) / 3:
+            blocks = [[r for r in b if not loose(r)] for b in blocks]
+        for i, block in zip(spots, blocks):
             found.append(self._one(chosen[i], self.rows[i], block, wins, full, seen))
         out = []
         for i, f in zip(spots, found):

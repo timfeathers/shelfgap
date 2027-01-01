@@ -9,7 +9,8 @@ from collections import Counter
 from . import listing
 
 WHOSE = re.compile(r"^(?:.*?\bby\s+)?(\S.{0,80}?)(?:['’]s|(?<=s)['’])\s+(?=\S)(.*)$", re.I)
-CUT = re.compile(r"\b(?:top|best)$", re.I)
+NUMBER = re.compile(r"\d+|\b(?:five|ten|twenty|fifty|hundred)\b", re.I)
+CUT = re.compile(rf"\b(?:top|best)(\s+(?:{NUMBER.pattern}))?$", re.I)
 DATE = re.compile(r"^\W*(?:[a-z]{3,9}\.? \d{1,2},? \d{4}|\d{1,2}\.? [a-z]{3,9}\.? \d{4}|\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4})$", re.I)
 
 
@@ -20,8 +21,9 @@ def join(lines):
     after = {a[0]: b[1] for a, b in zip(alone, alone[1:])}
     for n, number in alone:
         # The number of the first title comes next. A title such as "Over the Top" has the next number after it instead.
-        if n and number >= 3 and CUT.search(out[n - 1].strip()) and after.get(n) in (1, number):
-            out[n - 1], out[n] = f"{out[n - 1].rstrip()} {number}", ""
+        cut = n and number >= 3 and after.get(n) in (1, number) and CUT.search(out[n - 1].strip())
+        if cut:
+            out[n - 1], out[n] = out[n - 1].rstrip() + ("" if cut[1] else f" {number}"), ""
     return out
 
 
@@ -53,10 +55,10 @@ def _shape(text):
     """How a heading is made, with its own part left out: ("", "top 10") for "Anna Bell's Top 10"."""
     m = WHOSE.match(text)
     if m and listing.HEADING.search(m[2]):
-        return "whose", re.sub(r"\d+", "#", m[2].casefold().strip(" .:"))[:12]
+        return "whose", NUMBER.sub("#", m[2].casefold().strip(" .:"))[:12]
     for n, part in enumerate(_halves(text)):
         if listing.HEADING.search(part) and part != text:
-            return n, re.sub(r"\d+", "#", part.casefold())
+            return n, NUMBER.sub("#", part.casefold())
     return None
 
 

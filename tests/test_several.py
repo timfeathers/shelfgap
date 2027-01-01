@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from shelfgap import importer, several
+from shelfgap import importer, listing, several
 from tests.test_importer import FILMS, LAYOUTS, item, page
 
 PEOPLE = {"Ada Quill": ["Three Lanterns", "Paper Harbor", "The Quiet Mill"], "Tomas Brandt": ["Amber Road", "Who Feeds the Owls?", "Over the Top", "300"],
@@ -89,3 +89,31 @@ def test_never_fails_or_loses_lines():
         if parts:
             assert all(a["end"] <= b["start"] for a, b in zip(parts, parts[1:])) and parts[-1]["end"] <= text.count("\n") + 1
         importer.read(text)
+
+
+def tied(name, places, head="’s Top\n10"):
+    """places: [[(title, director), ...] for each number], more than one if they share it, none if it only has a remark."""
+    out = [f"{MENU}{name}{head}\n\n{name} makes films.\nJan 12, 2011\n"]
+    for n, films in enumerate(places, 1):
+        for k, (t, by) in enumerate(films):
+            number = "" if k else f"    {n}{' (tie)' if len(films) > 1 else ''}\n"
+            out.append(f"    {t}\n{'    Quick Shop' + chr(10) if k else ''}\n{number}    {by}\n    {t}")
+        out.append(f"\n    {PROSE}" if films else f"\n    {n}.\n\n    There is no film here, only a thought about the year.\n\n    —Russell")
+        if n == 2:
+            out.append("\n    Nov 1, 2005")
+    return "\n".join(out) + "\n\nMore: Top Tens\nAda Quill’s Top 10\nAda Quill’s Top 10\n\nThe star of Copper Moon (1994)\n\n— Sep 11, 2017\n\nAll Films\nTop 10 Lists\n\n" + MENU
+
+
+def test_ties_and_numbers_without_a_title():
+    first = [[("Amber Road", "Mara Voss"), ("Half a Moon . . .", "Otto Reyes"), ("The Letters of Madame de . . .", "Otto Reyes")], [("Paper Harbor", "Ines Dolan")], [("Red Door", "Ines Dolan")],
+             [("Blue Door", "Ines Dolan")], [("M", "Yuri Vale"), ("8½", "Yuri Vale")], [("Winter, Again", "Nora Marsh")], [("The Quiet Mill", "Sam Tarn")]]
+    last = [*first[1:6], [("Copper Moon", "Sam Tarn")], []]
+    text = tied("Ben Marsh", first) + tied("Ruth Okoye", last, "’s Top Ten\n10") + tied("Lena Otis", first)
+    want = lambda places: [(t, n) for n, films in enumerate(places, 1) for t, _ in films]  # noqa: E731
+    for items in ([], [item(1, "Ines Dolan", 1990), item(2, "M", 1931), item(3, "Blue Door", 2005), item(4, "The star of Copper Moon", 1994)]):
+        lists = importer.read_several(text, items)
+        assert [(p["name"], [(e["title"], e["rank"]) for e in p["entries"]]) for p in lists] == [("Ben Marsh", want(first)), ("Ruth Okoye", want(last)), ("Lena Otis", want(first))]
+        assert not any(e["year"] for p in lists for e in p["entries"])
+    for tie in ("3 (tie)", "3 (tied)", "=3", "3=", "T-3", "3. [tie]"):
+        assert listing.ALONE.match(tie)[1] == "3", tie
+    assert not any(listing.ALONE.match(t) for t in ("T2", "7T", "3 ties", "Tie", "300 (film)"))

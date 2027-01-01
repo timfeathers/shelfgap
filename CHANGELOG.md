@@ -1,5 +1,11 @@
 # Changes
 
+## 1.10.1
+
+- **Importing many lists:** titles that share a place, such as "3 (tie)", are all found, and lists with such places are no longer missed or run together with the next one.
+- Fewer dates, directors and remarks are taken for titles or years.
+- Importing a list again into the same folder replaces the one that was there.
+
 ## 1.10.0
 
 - **Rename titles under Only style** too, up to 100 at a time. It only makes the names tidier, so nothing is ticked for you.
