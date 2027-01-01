@@ -327,6 +327,7 @@ function drawSide() {
   $("side-fold").onclick = () => { for (const id of ids) setFolded(id, anyOpen); for (const id of [...folded]) if (anyOpen && id.startsWith("open:")) setFolded(id, false); drawSide(); };
   let tool = false;
   for (const b of document.querySelectorAll("#settings-menu [data-tool]")) S.view.name === b.dataset.tool ? (tool = true, b.setAttribute("aria-current", "page")) : b.removeAttribute("aria-current");
+  const rank = S.view.name === "import" && S.view.tab === "ranking" && R.tab; $("most-listed").setAttribute("aria-pressed", String(rank === "all" || rank === "odd")); $("watch-next").setAttribute("aria-pressed", String(rank === "next"));
   $("settings").classList.toggle("on", tool);
   for (const n of ["library", "import", "missing", "wanted", "trash"]) S.view.name === n ? $("nav-" + n).setAttribute("aria-current", "page") : $("nav-" + n).removeAttribute("aria-current");
 }
@@ -880,10 +881,10 @@ function showMatches() {
   const tabs = h("div", { className: "tabs" });
   const drawTabs = () => tabs.replaceChildren(...[["all", "All", im.rows.length], ...Object.entries(TICK).map(([s, t]) => [s, t, count(s)]), ...(im.left?.length ? [["left", "Left out", im.left.length]] : [])].map(([s, t, n]) =>
     h("button", { "aria-pressed": String(im.show === s), onclick: () => { im.show = s; drawTabs(); filter(); } }, `${t} ${n.toLocaleString()}`)));
-  // Where the list came from. It is kept with the titles, for the credits and for the combined ranking.
+  // Where the list came from. It is kept with the titles, for the credits and for Most listed.
   const from = h("input", { value: im.from || "", maxLength: 200, placeholder: "Name of the list", "aria-label": "Name of the source", oninput: (e) => { im.from = e.target.value; } });
   const where = h("input", { value: im.link || "", inputMode: "url", placeholder: "Its link, if you like", "aria-label": "Link to the source", oninput: (e) => { im.link = e.target.value; } });
-  const sourceBar = im.parts ? h("div", { className: "bar soft" }, `From ${plural(im.parts.length, "list")}: ${names(im.parts.map((x) => x.from), 3)}`) : !im.charts && h("div", { className: "bar source" }, h("span", { className: "soft" }, "Source"), from, where, folderInput(im.folder, (v) => { im.folder = v; }), folderNames(), h("label", { title: "The place of each title then counts in the combined ranking" }, h("input", { type: "checkbox", checked: im.ranked, onchange: (e) => { im.ranked = e.target.checked; } }), "In order, best first"),
+  const sourceBar = im.parts ? h("div", { className: "bar soft" }, `From ${plural(im.parts.length, "list")}: ${names(im.parts.map((x) => x.from), 3)}`) : !im.charts && h("div", { className: "bar source" }, h("span", { className: "soft" }, "Source"), from, where, folderInput(im.folder, (v) => { im.folder = v; }), folderNames(), h("label", { title: "The place of each title then counts in Most listed" }, h("input", { type: "checkbox", checked: im.ranked, onchange: (e) => { im.ranked = e.target.checked; } }), "In order, best first"),
     im.next && h("button", { title: "This list is spread over several pages", onclick: () => holding(() => readRest(im)).then(() => { if (S.imported === im && S.view.name === "import" && !S.view.tab) showMatches(); }) }, "Goes on at another page. Read the rest"));
   const keepOnly = () => attempt(async () => {
     if (!im.from?.trim()) { toast("Give the list a name first."); return from.focus(); }
@@ -1179,7 +1180,8 @@ setUpSettings();
 $("nav-import").onclick = showImport;
 $("nav-missing").onclick = () => showMissing();
 $("surprise").onclick = () => surpriseMe();
-$("watch-next").onclick = () => { R.tab = "next"; R.at = 0; showRanking(); };
+$("most-listed").onclick = () => openRanking();
+$("watch-next").onclick = () => openRanking(null, "next");
 $("nav-wanted").onclick = () => showGaps();
 $("new-list").onclick = () => newList();
 $("side-find").oninput = () => { $("lists").scrollTop = 0; drawSide(); };

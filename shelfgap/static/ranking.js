@@ -1,7 +1,7 @@
 "use strict";
 // One ranking made from the lists you keep, and what a playlist says about where it came from.
-const LEAN = { even: "Balanced", many: "Favor being on many lists", high: "Favor high places" };
-const R = { data: null, tab: "all", have: "", lean: "even", q: "", take: 100, at: 0, folder: null, off: new Set((() => { try { return JSON.parse(localStorage.getItem("sources-off")) || []; } catch { return []; } })()) };
+const LEAN = { count: "On the most lists first", even: "Most points first", high: "High places first" };
+const R = { data: null, tab: "all", have: "", lean: "count", q: "", take: 100, at: 0, folder: null, off: new Set((() => { try { return JSON.parse(localStorage.getItem("sources-off")) || []; } catch { return []; } })()) };
 const onDay = (at) => (at ? new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "");
 const loadCharts = async () => { const d = await api("/api/charts"); S.charts = d.charts; S.folders = d.folders; S.placed = d.placed; };
 const chartsOf = (l) => S.charts.filter((c) => c.lists.some((x) => same(x, l)));
@@ -10,7 +10,7 @@ const chartFacts = (c) => [plural(c.count, "title"), c.ranked ? "in order" : "no
 
 function importTabs(here) {
   const tab = (id, text, go) => h("button", { "aria-pressed": String(here === id), onclick: go }, text);
-  return h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("import", "Import a list", () => showImport()), tab("sources", `Kept lists ${S.charts.length.toLocaleString()}`, () => { K.folder = null; showKept(); }), tab("ranking", "Combined ranking", showRanking)));
+  return h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("import", "Import a list", () => showImport()), tab("sources", `Kept lists ${S.charts.length.toLocaleString()}`, () => { K.folder = null; showKept(); }), tab("ranking", "Most listed", () => { R.tab = "all"; showRanking(); })));
 }
 function openTab(id) {
   S.view = { name: "import", tab: id }; S.target = null; document.body.classList.remove("show-side"); drawSide();
@@ -41,12 +41,12 @@ const creditText = (l) => { const c = chartsOf(l); return c.length ? `Sources: $
 let rankRows;
 async function showRanking() {
   openTab("ranking");
-  if (!S.charts.some((c) => c.folder === R.folder)) R.folder = null;
-  const ids = S.charts.filter((c) => !R.off.has(c.id) && (R.folder === null || c.folder === R.folder)).map((c) => c.id), view = S.view;
-  if (!ids.length) return $("main").replaceChildren(importTabs("ranking"), R.folder !== null ? h("div", { className: "bar" }, fromFolder()) : "", h("div", { className: "empty" }, h("h1", {}, "Nothing to combine yet"), h("p", {}, S.charts.length ? "All of these lists are left out of the ranking. To count one, tick it under Kept lists and press More." : "Import a few top lists first. Each movie then gets points for every list it is on and for how high it is there, and you see them all in one ranking.")));
+  if (R.folder !== null && !listsIn(R.folder).length) R.folder = null;
+  const ids = (R.folder === null ? S.charts : listsIn(R.folder)).filter((c) => !R.off.has(c.id)).map((c) => c.id), view = S.view;
+  if (!ids.length) return $("main").replaceChildren(importTabs("ranking"), R.folder !== null ? scope() : "", h("div", { className: "empty" }, h("h1", {}, "Nothing to count yet"), h("p", {}, S.charts.length ? "All of these lists are left out here. To count one, tick it under Kept lists and press More." : "Import a few top lists first. Then you see here which movies and shows are on the most of them.")));
   $("main").replaceChildren(importTabs("ranking"), h("div", { className: "empty soft" }, "Loading…"));
   await attempt(async () => {
-    const d = await api("/api/ranking", "POST", { charts: ids, lean: R.lean }, "Combining your lists…");
+    const d = await api("/api/ranking", "POST", { charts: ids, lean: R.lean }, "Counting your lists…");
     if (S.view !== view) return;
     d.titles.forEach((t, n) => { t.place = n + 1; });
     d.by = new Map(d.charts.map((c) => [c.id, c])); R.data = d; drawRanking();
@@ -54,8 +54,17 @@ async function showRanking() {
 }
 /** Titles that only one list has, the ones it puts highest first. */
 const oddOnes = (d) => d.titles.filter((t) => t.places.length === 1).sort((a, b) => (a.places[0][1] || 9999) - (b.places[0][1] || 9999) || (b.rating || 0) - (a.rating || 0) || a.place - b.place);
-/** Which lists to combine: all of them, or those in one folder. */
-const fromFolder = () => keptFolders().length > 0 && h("select", { "aria-label": "Which lists", onchange: (e) => { R.folder = e.target.selectedIndex ? e.target.value : null; R.at = 0; showRanking(); } }, h("option", { value: "" }, "All kept lists"), keptFolders().map((f) => h("option", { value: f, selected: R.folder === f }, f)));
+/** The kept lists that belong to a folder: those in it, and those that the playlists in it were made from. */
+const listsIn = (folder) => { const there = (byFolder(S.lists).find(([f]) => f === folder) || [, []])[1]; return S.charts.filter((c) => c.folder === folder || there.some((l) => c.lists.some((x) => same(x, l)))); };
+const openRanking = (folder = null, tab = "all") => { Object.assign(R, { folder, tab, at: 0, q: "" }); return showRanking(); };
+/** What is counted, all lists or one folder. This is the first choice on the page. */
+function scope() {
+  const all = folders().map((f) => [f, listsIn(f).length]).filter(([, n]) => n), go = (f) => { R.folder = f; R.at = 0; showRanking(); }, text = (f, n) => `${f === null ? "All lists" : `📁 ${f}`} ${n.toLocaleString()}`;
+  const choices = [[null, S.charts.length], ...all];
+  return h("div", { className: "bar scope" }, h("h1", {}, R.tab === "next" ? "Watch next from" : R.tab === "odd" ? "On one list only in" : "Most listed in"),
+    choices.length > 5 ? h("select", { "aria-label": "Which lists to count", onchange: (e) => go(choices[e.target.selectedIndex][0]) }, choices.map(([f, n]) => h("option", { selected: R.folder === f }, text(f, n))))
+      : h("div", { className: "tabs" }, choices.map(([f, n]) => h("button", { "aria-pressed": String(R.folder === f), onclick: () => go(f) }, text(f, n)))));
+}
 function drawRanking() {
   const d = R.data, total = d.charts.length, odd = R.tab === "odd", next = R.tab === "next", unseen = d.titles.filter((t) => S.byKey.get(t.key) && !S.byKey.get(t.key).watched), name = (id) => d.by.get(id).name;
   const visible = () => { const q = fold(R.q); return (odd ? oddOnes(d) : next ? unseen : d.titles).filter((t) => (next || !R.have || (R.have === "mine") === !!t.key) && (!q || (" " + fold(t.title)).includes(" " + q))); };
@@ -63,12 +72,12 @@ function drawRanking() {
     const [first] = t.places, best = Math.min(...t.places.map((p) => p[1] || Infinity));
     if (odd) return first[1] ? `Number ${first[1]} on ${name(first[0])}, and on no other list` : `Only on ${name(first[0])}, which has no order`;
     const mine = next && S.byKey.get(t.key), has = mine && [mine.type === "show" ? plural(mine.episodes || 0, "episode") : mine.minutes > 0 && time(mine.minutes), mine.genres.slice(0, 2).join(", ")];
-    return [...(has || []), `On ${t.places.length} of ${plural(total, "list")}`, best < Infinity && `highest at ${best}`, !t.key && (t.maybe ? "you may have it" : "not in your library")].filter(Boolean).join(" · ");
+    return [...(has || []), `On ${t.places.length} of ${plural(total, "list")}`, best < Infinity && `highest place ${best}`, !t.key && (t.maybe ? "you may have it" : "not in your library")].filter(Boolean).join(" · ");
   };
   rankRows = new Rows((t, n) => {
     const row = h("div", { className: "row", "data-more": t.key }, h("span", { className: "num pos-n" }, odd || next ? n + 1 : t.place), t.key ? poster(t.key) : wantedCover(t),
       h("div", { className: "what" }, opener(t.key || "r" + t.place, t.title + (t.year ? ` (${t.year})` : "")), h("div", { className: "s", title: about(t) }, about(t))),
-      h("span", { className: "num extra" }, t.rating ? `★ ${t.rating.toFixed(1)}` : ""), !odd && h("span", { className: "num" }, `${Math.round(t.points).toLocaleString()} points`), h("button", { "data-f": "y" + t.place, onclick: () => whyThere(t) }, "Why?"));
+      h("span", { className: "num extra" }, t.rating ? `★ ${t.rating.toFixed(1)}` : ""), !odd && h("span", { className: "num" }, R.lean === "count" ? plural(t.places.length, "list") : `${Math.round(t.points).toLocaleString()} points`), h("button", { "data-f": "y" + t.place, onclick: () => whyThere(t) }, "Why?"));
     return t.key ? row : wanted(t, row);
   });
   rankRows.el.addEventListener("scroll", () => { if (rankRows.el.isConnected) R.at = rankRows.at; });
@@ -77,32 +86,33 @@ function drawRanking() {
   const tab = (id, text) => h("button", { "aria-pressed": String(R.tab === id), onclick: () => { R.tab = id; R.at = 0; drawRanking(); } }, text);
   const none = h("div", { className: "empty", hidden: true }, h("p", {}, "Nothing fits what you chose above."));
   const go = h("button", { className: "primary", onclick: () => listFromRanking(visible().slice(0, R.take || undefined), d, R.tab) });
-  $("main").replaceChildren(importTabs("ranking"),
-    h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("all", `Ranking ${d.titles.length.toLocaleString()}`), tab("next", `Watch next ${unseen.length.toLocaleString()}`), tab("odd", `On one list only ${oddOnes(d).length.toLocaleString()}`)), h("span", { className: "soft" }, `From ${plural(total, "list")}`), fromFolder(), h("button", { className: "quiet", onclick: howCounted }, "How is this counted?")),
+  $("main").replaceChildren(importTabs("ranking"), scope(),
+    h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("all", `All ${d.titles.length.toLocaleString()}`), tab("next", `Watch next ${unseen.length.toLocaleString()}`), tab("odd", `On one list only ${oddOnes(d).length.toLocaleString()}`)), total < (R.folder === null ? S.charts.length : listsIn(R.folder).length) && h("span", { className: "soft" }, `${plural(total, "list")} counted, the others are left out`), h("button", { className: "quiet", onclick: howCounted }, "How is this counted?")),
     h("div", { className: "bar" }, h("input", { type: "search", value: R.q, placeholder: "Find a title", "aria-label": "Find a title", oninput: (e) => { R.q = e.target.value; redraw(); } }),
-      !next && pick("have", "Which titles", [["", "All titles"], ["mine", "In your library"], ["not", "Not in your library"]], () => redraw()), !odd && pick("lean", "What counts most", Object.entries(LEAN), () => { R.at = 0; showRanking(); }), viewBar(() => rankRows)),
+      !next && pick("have", "Which titles", [["", "All titles"], ["mine", "In your library"], ["not", "Not in your library"]], () => redraw()), !odd && pick("lean", "Order", Object.entries(LEAN), () => { R.at = 0; showRanking(); }), viewBar(() => rankRows)),
     ...(odd && total < 3 ? [h("div", { className: "bar soft" }, "This gets interesting with more lists. With only a few, most titles are on just one.")] : []), rankRows.el, none,
-    h("div", { className: "bar picked" }, h("span", { className: "grow soft" }, odd ? "The titles that one list loves and the others don't mention." : next ? "The best of your combined ranking that you own and haven't watched." : ""), pick("take", "How many", [[10, "First 10"], [25, "First 25"], [50, "First 50"], [100, "First 100"], [250, "First 250"], [500, "First 500"], [0, "All of them"]], () => { R.take = +R.take; redraw(R.at); }), go));
+    h("div", { className: "bar picked" }, h("span", { className: "grow soft" }, odd ? "The titles that one list loves and the others don't mention." : next ? "What you own and haven't watched." : ""), pick("take", "How many", [[10, "First 10"], [25, "First 25"], [50, "First 50"], [100, "First 100"], [250, "First 250"], [500, "First 500"], [0, "All of them"]], () => { R.take = +R.take; redraw(R.at); }), go));
   redraw(R.at);
 }
 function whyThere(t) {
   const d = R.data, on = new Set(t.places.map((p) => p[0])), off = d.charts.filter((c) => !on.has(c.id));
-  dialog(h("div", { className: "stack" }, h("h2", {}, `${t.title}${t.year ? ` (${t.year})` : ""}`), h("p", { style: "margin:0" }, `Number ${t.place.toLocaleString()} of ${d.titles.length.toLocaleString()}, with ${Math.round(t.points).toLocaleString()} points from ${plural(t.places.length, "list")}.`),
+  dialog(h("div", { className: "stack" }, h("h2", {}, `${t.title}${t.year ? ` (${t.year})` : ""}`), h("p", { style: "margin:0" }, `Number ${t.place.toLocaleString()} of ${d.titles.length.toLocaleString()}, on ${t.places.length.toLocaleString()} of ${plural(d.charts.length, "list")}, with ${Math.round(t.points).toLocaleString()} points.`),
     h("div", { className: "choices" }, t.places.map(([id, place, points]) => { const c = d.by.get(id); return h("div", { className: "kept" }, h("div", { className: "what" }, h("div", { className: "t" }, chartName(c)), h("div", { className: "s" }, place ? `Number ${place} of ${c.count.toLocaleString()}` : `One of ${plural(c.count, "title")}, no order`)), h("span", { className: "num" }, `${Math.round(points)} points`)); })),
     off.length > 0 && h("p", { className: "soft", style: "margin:0" }, `Not on ${names(off.map((c) => c.name), 6)}.`),
     h("div", { className: "buttons" }, h("button", { onclick: () => howCounted(() => whyThere(t)) }, "How is this counted?"), h("button", { className: "primary", onclick: closeDialog }, "Close"))));
 }
 function howCounted(back) {
   const go = typeof back === "function" ? back : closeDialog;
-  dialog(h("div", { className: "stack" }, h("h2", {}, "How the ranking is counted"),
-    h("p", { style: "margin:0" }, "Think of every list as a jury member who hands out points. First place gets 100 points and each next place a little less: number 10 gets 87, number 50 gets 55 and number 100 gets 38. The points from all lists are added up."),
+  dialog(h("div", { className: "stack" }, h("h2", {}, "How titles are counted"),
+    h("p", { style: "margin:0" }, `“${LEAN.count}” goes by how many of the lists a title is on. Titles on as many lists are put in order by points.`),
+    h("p", { style: "margin:0" }, "For the points, think of every list as a jury member who hands out points. First place gets 100 points and each next place a little less: number 10 gets 87, number 50 gets 55 and number 100 gets 38. The points from all lists are added up."),
     h("ul", {}, h("li", {}, "Only the place counts, not how long a list is. Number 10 is worth the same in a top 10 as in a top 500."), h("li", {}, "A list without an order gives all its titles the same: 73 points if it has up to 50 titles, and fewer if it is longer."),
-      h("li", {}, "With equal points, the title on more lists goes first, then the one with the highest place, then the better rated one."), h("li", {}, `“${LEAN.many}” makes places matter less, and “${LEAN.high}” makes them matter more. The numbers above are for “${LEAN.even}”.`)),
+      h("li", {}, "With equal points, the title on more lists goes first, then the one with the highest place, then the better rated one."), h("li", {}, `“${LEAN.high}” gives first places more points than the numbers above, compared with the other places.`)),
     h("div", { className: "buttons" }, h("button", { className: "primary", onclick: go }, typeof back === "function" ? "Back" : "Close"))));
 }
 /** Goes through the same page as an import, so titles you don't have are remembered with the new list. */
 function listFromRanking(titles, d, tab) {
-  const [name, what] = { odd: ["On one list only", "Titles that only one list mentions"], next: ["Watch next", "The best titles you hadn't watched"] }[tab] || [`${R.folder ? `${R.folder}: best` : "Best"} of ${plural(d.charts.length, "list")}`, "Combined ranking"];
+  const [name, what] = { odd: ["On one list only", "Titles that only one list mentions"], next: ["Watch next", "The most listed titles you hadn't watched"] }[tab] || [`Most listed${R.folder ? ` in ${R.folder}` : ""}`, "Most listed titles"];
   S.imported = { name, charts: d.charts.map((c) => c.id), show: "all", left: [],
     about: `${what}, from ${plural(d.charts.length, "list")} on ${new Date().toLocaleDateString(undefined, { dateStyle: "medium" })}.`,
     rows: titles.map((t, n) => ({ title: t.title, year: t.year, imdb: t.imdb, tmdb: t.tmdb, kind: t.kind, original: t.original, status: t.key ? "owned" : t.maybe ? "check" : "missing", keys: [t.key || t.maybe].filter(Boolean), key: t.key || t.maybe, use: !!t.key, n: n + 1 })) };

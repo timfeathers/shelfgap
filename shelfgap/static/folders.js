@@ -2,7 +2,6 @@
 // Folders for playlists, collections and kept lists.
 const F = { folder: null, q: "", picked: new Set() };
 const folders = () => Object.keys(S.folders).sort((a, b) => order.compare(a, b));
-const keptFolders = () => folders().filter((f) => S.charts.some((c) => c.folder === f));
 /** The folder you put it in, or else that of the kept list it was made from. One made from lists in several folders stands apart. */
 function folderFor(l) {
   const id = `${l.kind}/${l.key}`;
@@ -43,7 +42,7 @@ function showFolder(folder, at = 0) {
   const add = () => h("button", { className: "primary", onclick: () => addLists(folder) }, "Add lists"), none = h("div", { className: "empty", hidden: true });
   const draw = (n = 0) => { const data = visible(); rows.el.hidden = !data.length; none.hidden = data.length > 0; none.replaceChildren(...(all.length ? [h("p", {}, "No list here has that in its name.")] : [h("h1", {}, "This folder is empty"), h("p", {}, "Add the playlists and collections you want to keep together."), add()])); rows.set(data, n); };
   $("main").replaceChildren(h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, `📁 ${folder}`), h("p", { className: "soft" }, plural(all.length, "list"), keeps > 0 && " · ", keeps > 0 && h("button", { className: "link", onclick: () => { Object.assign(K, { folder, q: "", show: "" }); showKept(); } }, plural(keeps, "kept list")))),
-    all.length > 8 && h("input", { type: "search", value: F.q, placeholder: "Find a list", "aria-label": "Find a list in this folder", oninput: (e) => { F.q = e.target.value; draw(); } }), all.length > 0 && add(), h("button", { onclick: () => editFolder(folder) }, "Edit folder")),
+    all.length > 8 && h("input", { type: "search", value: F.q, placeholder: "Find a list", "aria-label": "Find a list in this folder", oninput: (e) => { F.q = e.target.value; draw(); } }), all.length > 0 && add(), listsIn(folder).length > 1 && h("button", { title: "The titles that are on the most lists in this folder", onclick: () => openRanking(folder) }, "Most listed"), h("button", { onclick: () => editFolder(folder) }, "Edit folder")),
   rows.el, none, h("div", { className: "bar picked", hidden: !all.length }, h("button", { onclick: () => tick(visible(), true) }, "Select all"), h("button", { onclick: () => { F.picked.clear(); tick([], false); } }, "Select none"), note, out, move));
   draw(at); say();
 }

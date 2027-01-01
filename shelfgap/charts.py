@@ -9,7 +9,7 @@ import re
 
 from . import importer, saved
 
-LEANS = {"even": 60, "many": 240, "high": 12}  # the lower, the more a high place is worth compared with being on a list
+LEANS = {"count": 60, "even": 60, "high": 12}  # the lower, the more a high place is worth. count goes by the number of lists first
 FIELDS = saved.FIELDS
 
 
@@ -128,5 +128,5 @@ def combine(charts, items, lean="even"):
         if row["key"]:
             row["maybe"] = None
     # Equal points: more lists first, then the best place, then the best rated.
-    found.sort(key=lambda r: (-r["points"], -len(r["places"]), min((p[1] or 9999 for p in r["places"])), -(r.get("rating") or 0), importer.loose(r["title"])))
+    found.sort(key=lambda r: (-len(r["places"]) if lean == "count" else 0, -r["points"], -len(r["places"]), min((p[1] or 9999 for p in r["places"])), -(r.get("rating") or 0), importer.loose(r["title"])))
     return found

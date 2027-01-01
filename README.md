@@ -9,7 +9,7 @@ It uses Plex's own API and never opens Plex's database.
 It can also:
 
 - build lists from a web address, pasted text, a file or a TMDB list, and remember what you didn't have
-- combine many top lists into one ranking
+- see which titles are on the most of your top lists
 - show missing and upcoming episodes, movies missing from a series, and everything you want in one place
 - show what to watch next, and where to stream, rent or buy what you don't have
 - fill a playlist for you by mood, genre, length and rating, and refresh it every week if you like
@@ -169,7 +169,7 @@ Keep playlists and collections together in folders. Press **New folder** under P
 lists**. Click a folder to see what is in it, to move lists or take them out, and to change its name. A playlist made from
 a kept list starts in the folder of that list. Deleting a folder keeps its lists.
 
-### Kept lists and the combined ranking
+### Kept lists and Most listed
 
 **Kept lists** has every list you imported as it was published, with its name, link and date. They stay in Shelfgap, in
 folders if you like, and don't fill up Plex. Tick the ones you want there and press **Make playlists in Plex**. Each
@@ -180,14 +180,15 @@ rest below a poster. Press **Edit** at a folder to change it: you see the new na
 others are ticked for you if their titles are mostly the same. You see them all before anything goes, and **Undo** or
 **Recently deleted** brings them back.
 
-**Combined ranking** makes one ranking from all of them, from one folder, or without the lists you leave out. Think of each list as a jury member: first place gets 100 points,
-number 10 gets 87, number 50 gets 55 and number 100 gets 38, and the points are added up. How long a list is doesn't
-change that. A list without an order gives all its titles the same, 73 points or fewer. Equal points are settled by the
-number of lists, then the best place, then the rating. You can also favor being on many lists, or high places.
+**Most listed** in the side panel shows which movies and shows are on the most of your lists. At the top, choose all lists
+or one folder. A folder's own page has the button too. Titles on as many lists are put in order by points, and you can
+also go by points alone. Think of each list as a jury member: first place gets 100 points, number 10 gets 87, number 50
+gets 55 and number 100 gets 38, and the points are added up. How long a list is doesn't change that. A list without an
+order gives all its titles the same, 73 points or fewer. **High places first** makes places matter more.
 
-**Why?** shows where a title's points come from, **On one list only** shows what a single list loves and no other mentions,
-**Watch next** shows the best ones that you own and haven't watched, and **Make a list** turns the top of the ranking into a
-playlist or collection.
+**Why?** shows which lists a title is on, **On one list only** shows what a single list loves and no other mentions,
+**Watch next** shows the ones that you own and haven't watched, and **Make a list** turns the top into a playlist or
+collection.
 
 ### Following a TMDB list
 
@@ -240,8 +241,8 @@ short name such as CC keeps the playlists of a folder next to each other when th
 ### Lists that stay in Shelfgap
 
 Every playlist in Plex shows up in the same grid, so hundreds of them make it hard to find the ones you use. Shelfgap
-keeps every list you import, in folders, and you choose which ones go to Plex. They still count in the combined
-ranking, and you can send one to Plex later.
+keeps every list you import, in folders, and you choose which ones go to Plex. They still count in Most
+listed, and you can send one to Plex later.
 
 ### The year in file and folder names
 

@@ -1,5 +1,11 @@
 # Changes
 
+## 1.15.0
+
+- **Most listed**, which was called Combined ranking, is in the side panel. It shows which movies and shows are on the most of your lists.
+- Count all lists or only one folder: that is now the first choice on the page, and each folder has a **Most listed** button of its own.
+- The order goes by the number of lists first. You can still go by points, which also count how high a title is.
+
 ## 1.14.1
 
 - **Folders are easier to find:** **New folder** is in the side panel, right under Playlists. Clicking a folder shows what is in it, with **Add lists** to put more there.

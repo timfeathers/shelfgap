@@ -48,13 +48,19 @@ def test_points():
     assert charts.points(1, 10) == charts.points(1, 1000) == 100
     assert charts.points(10, 10) == charts.points(10, 500) > 85
     assert 100 > charts.points(None, 10) == charts.points(None, 50) > charts.points(None, 100) > charts.points(None, 1000)
-    assert charts.points(100, 100, "high") < charts.points(100, 100) < charts.points(100, 100, "many")
+    assert charts.points(100, 100, "high") < charts.points(100, 100)
     ranked = sum(charts.points(n, 100) for n in range(1, 101))
     assert abs(ranked - 100 * charts.points(None, 100)) < 0.01  # without an order a list hands out just as much
     lists = [chart(n, "Amber Harbor (1972)\nPaper Empire (2011)") for n in (1, 2)] + [chart(3, "Silent Orchard (1994)")]
     assert [r["key"] for r in charts.combine(lists, LIB)] == [1, 3, 2]
     tie = [chart(1, "Paper Empire (2011)"), chart(2, "Silent Orchard (1994)")]
     assert [r["key"] for r in charts.combine(tie, LIB)] == [2, 3]  # the better rated one
+
+
+def test_the_number_of_lists_goes_first():
+    lists = [*(chart(n, f"1. Amber Harbor\n2. Filler {n} 0") for n in (1, 2)), *(chart(n, "\n".join([f"{k}. Filler {n} {k}" for k in range(1, 90)] + ["90. Paper Empire"])) for n in (3, 4, 5))]
+    assert [(r["title"], len(r["places"])) for r in charts.combine(lists, LIB, "count")][:2] == [("Paper Empire", 3), ("Amber Harbor", 2)]
+    assert charts.combine(lists, LIB)[0]["title"] == "Amber Harbor"
 
 
 def test_countdowns_and_doubles():
@@ -111,7 +117,7 @@ def test_keeping_sources(c):
     assert kept[first["id"]]["lists"] == [{"kind": "playlist", "key": 5}] and kept[first["id"]]["count"] == 5
     got = c("POST", "/api/ranking", {})
     assert got["titles"][0]["title"] == "Amber Harbor" and len(got["titles"][0]["places"]) == 2 and len(got["charts"]) == 2
-    assert len(c("POST", "/api/ranking", {"charts": [second["id"]], "lean": "many"})["titles"]) == 1
+    assert len(c("POST", "/api/ranking", {"charts": [second["id"]], "lean": "count"})["titles"]) == 1
     c("POST", "/api/charts/use", {"charts": [first["id"]], "kind": "playlist", "key": 5, "on": False})
     c("DELETE", f"/api/charts/{second['id']}")
     left = c("GET", "/api/charts")["charts"]
