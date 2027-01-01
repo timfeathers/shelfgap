@@ -1,6 +1,6 @@
 "use strict";
-// Folders for playlists, collections and kept lists. They are only in Shelfgap: Plex has none.
-const F = { folder: null, q: "", kind: "", at: 0, picked: new Set() }; // folder null is the top, where the folders are
+// Folders for playlists, collections and kept lists.
+const F = { folder: null, q: "", picked: new Set() };
 const folders = () => Object.keys(S.folders).sort((a, b) => order.compare(a, b));
 const keptFolders = () => folders().filter((f) => S.charts.some((c) => c.folder === f));
 /** The folder you put it in, or else that of the kept list it was made from. One made from lists in several folders stands apart. */
@@ -15,52 +15,51 @@ function byFolder(lists) {
   const from = new Map(), out = new Map();
   for (const c of S.charts) for (const x of c.lists) { const id = `${x.kind}/${x.key}`; from.set(id, from.has(id) && from.get(id) !== c.folder ? "" : c.folder); }
   for (const l of lists) { const id = `${l.kind}/${l.key}`, f = S.placed[id] ?? from.get(id) ?? ""; if (!out.has(f)) out.set(f, []); out.get(f).push(l); }
-  return [...out].sort(([a], [b]) => !a - !b || order.compare(a, b));
+  return sorted([...out]);
 }
+const sorted = (groups) => groups.sort(([a], [b]) => !a - !b || order.compare(a, b));
 /** Folders without a playlist or collection, as byFolder gives them. */
 const bareFolders = () => { const used = new Set(byFolder(S.lists).map(([f]) => f)); return folders().filter((f) => !used.has(f)).map((f) => [f, []]); };
 const listId = (l) => `${l.kind}/${l.key}`;
 
-function showFolders(at = 0) {
-  S.view = { name: "folders" }; S.target = null; document.body.classList.remove("show-side");
-  if (F.folder !== null && !S.folders[F.folder]) F.folder = null;
-  for (const id of F.picked) if (!S.lists.some((l) => listId(l) === id)) F.picked.delete(id);
+const whatIs = (l) => (l.kind === "playlist" ? "Playlist" : `Collection in ${S.sections.find((s) => s.id === l.section)?.title || "a library"}`);
+const sizeOf = (l) => (l.smart ? "smart" : plural(l.count, l.kind === "playlist" ? "video" : "title"));
+
+/** One folder and the playlists and collections in it. */
+let folderRows;
+function showFolder(folder, at = 0) {
+  if (!S.folders[folder]) return showLibrary();
+  if (F.folder !== folder) Object.assign(F, { folder, q: "" });
+  S.view = { name: "folder" }; S.target = null; document.body.classList.remove("show-side");
   drawSide();
-  const top = F.folder === null, groups = new Map(byFolder(S.lists)), where = (l) => (l.kind === "playlist" ? "Playlist" : `Collection in ${S.sections.find((s) => s.id === l.section)?.title || "a library"}`);
-  const visible = () => {
-    const q = fold(F.q), fits = (l) => (!F.kind || l.kind === F.kind) && (!q || (" " + fold(l.title)).includes(" " + q));
-    if (!top) return (groups.get(F.folder) || []).filter(fits);
-    if (q) return S.lists.filter(fits);
-    return [...folders().map((f) => ({ dir: f, lists: (groups.get(f) || []).filter(fits) })), ...(groups.get("") || []).filter(fits)];
-  };
-  const under = (data) => data.flatMap((x) => (x.dir ? x.lists : [x])), chosen = () => S.lists.filter((l) => F.picked.has(listId(l)));
+  const all = S.lists.filter((l) => folderFor(l) === folder), keeps = S.charts.filter((c) => c.folder === folder).length;
+  F.picked = new Set([...F.picked].filter((id) => all.some((l) => listId(l) === id)));
+  const visible = () => { const q = fold(F.q); return all.filter((l) => !q || (" " + fold(l.title)).includes(" " + q)); }, chosen = () => all.filter((l) => F.picked.has(listId(l)));
   const tick = (list, on) => { for (const l of list) on ? F.picked.add(listId(l)) : F.picked.delete(listId(l)); rows.paint(); say(); };
-  const home = new Map([...groups].flatMap(([f, some]) => some.map((l) => [l, f])));
-  const rows = new Rows((x) => {
-    if (x.dir) {
-      const n = x.lists.filter((l) => F.picked.has(listId(l))).length, count = (kind) => x.lists.filter((l) => l.kind === kind).length, keeps = S.charts.filter((c) => c.folder === x.dir).length;
-      return h("div", { className: "row folder" + (n ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: n > 0 && n === x.lists.length, disabled: !x.lists.length, indeterminate: n > 0 && n < x.lists.length, "aria-label": `Choose all in ${x.dir}`, "data-f": "d" + x.dir, onchange: (e) => tick(x.lists, e.target.checked) })),
-        h("div", { className: "what" }, h("button", { className: "t", "data-f": "o" + x.dir, onclick: () => { Object.assign(F, { folder: x.dir, q: "" }); showFolders(); } }, `📁 ${x.dir}`),
-          h("div", { className: "s" }, [count("playlist") && plural(count("playlist"), "playlist"), count("collection") && plural(count("collection"), "collection"), keeps && plural(keeps, "kept list")].filter(Boolean).join(" · ") || "Empty")),
-        h("button", { onclick: () => editFolder(x.dir) }, "Edit"));
-    }
-    return h("div", { className: "row" + (F.picked.has(listId(x)) ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: F.picked.has(listId(x)), "aria-label": `Choose ${x.title}`, "data-f": "c" + listId(x), onchange: (e) => tick([x], e.target.checked) })),
-      h("div", { className: "what" }, h("button", { className: "t", "data-f": "k" + listId(x), onclick: () => { F.at = rows.at; openList(x); } }, x.title), h("div", { className: "s" }, [top && home.get(x) && `📁 ${home.get(x)}`, where(x), x.smart ? "smart" : plural(x.count, x.kind === "playlist" ? "video" : "title")].filter(Boolean).join(" · "))));
-  }, { plain: true });
-  const note = h("span", { className: "grow soft" }), out = h("button", { onclick: () => putIn(chosen(), "") }, "Take out of folder"), move = h("button", { className: "primary", onclick: () => moveLists(chosen()) }, "Move to folder");
-  const say = () => { const list = chosen(); note.textContent = list.length ? `${plural(list.length, "list")} chosen` : "Tick the lists you want to move."; move.disabled = !list.length; out.disabled = !list.some((l) => home.get(l)); };
-  const none = h("div", { className: "empty", hidden: true }, h("p", {}, top || F.q || F.kind ? "Nothing fits what you chose above." : "This folder is empty. Go back to all folders, tick some lists and press Move to folder."));
-  const redraw = (n = 0) => { const data = visible(); rows.el.hidden = !data.length; none.hidden = data.length > 0; rows.set(data, n); };
-  $("main").replaceChildren(h("div", { className: "bar" }, !top && h("button", { onclick: () => { Object.assign(F, { folder: null, q: "" }); showFolders(); } }, "‹ All folders"),
-    h("div", { className: "info" }, h("h1", {}, top ? "Folders" : `📁 ${F.folder}`), top && h("p", { className: "soft" }, "Folders are only in Shelfgap. Plex has none, and nothing changes there when you move a list.")),
-    top ? h("button", { onclick: newFolder }, "New folder") : h("button", { onclick: () => editFolder(F.folder) }, "Edit folder")),
-  h("div", { className: "bar" }, h("input", { type: "search", className: "grow", value: F.q, placeholder: "Find a list", "aria-label": "Find a list to move", oninput: (e) => { F.q = e.target.value; redraw(); } }),
-    h("select", { "aria-label": "Which lists", onchange: (e) => { F.kind = e.target.value; redraw(); } }, [["", "Playlists and collections"], ["playlist", "Playlists"], ["collection", "Collections"]].map(([v, t]) => h("option", { value: v, selected: F.kind === v }, t)))),
-  rows.el, none, h("div", { className: "bar picked" }, h("button", { onclick: () => tick(under(visible()), true) }, "Select all"), h("button", { onclick: () => { F.picked.clear(); tick([], false); } }, "Select none"), note, out, move));
-  redraw(at); say();
+  const rows = folderRows = new Rows((x) => h("div", { className: "row" + (F.picked.has(listId(x)) ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: F.picked.has(listId(x)), "aria-label": `Choose ${x.title}`, "data-f": "c" + listId(x), onchange: (e) => tick([x], e.target.checked) })),
+    h("div", { className: "what" }, h("button", { className: "t", "data-f": "k" + listId(x), onclick: () => openList(x) }, x.title), h("div", { className: "s" }, `${whatIs(x)} · ${sizeOf(x)}`))), { plain: true });
+  const note = h("span", { className: "grow soft" }), out = h("button", { onclick: () => putIn(chosen(), "") }, "Take out of folder"), move = h("button", { onclick: () => moveLists(chosen()) }, "Move to another folder");
+  const say = () => { const n = chosen().length; note.textContent = n ? `${plural(n, "list")} chosen` : ""; move.disabled = out.disabled = !n; };
+  const add = () => h("button", { className: "primary", onclick: () => addLists(folder) }, "Add lists"), none = h("div", { className: "empty", hidden: true });
+  const draw = (n = 0) => { const data = visible(); rows.el.hidden = !data.length; none.hidden = data.length > 0; none.replaceChildren(...(all.length ? [h("p", {}, "No list here has that in its name.")] : [h("h1", {}, "This folder is empty"), h("p", {}, "Add the playlists and collections you want to keep together."), add()])); rows.set(data, n); };
+  $("main").replaceChildren(h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, `📁 ${folder}`), h("p", { className: "soft" }, plural(all.length, "list"), keeps > 0 && " · ", keeps > 0 && h("button", { className: "link", onclick: () => { Object.assign(K, { folder, q: "", show: "" }); showKept(); } }, plural(keeps, "kept list")))),
+    all.length > 8 && h("input", { type: "search", value: F.q, placeholder: "Find a list", "aria-label": "Find a list in this folder", oninput: (e) => { F.q = e.target.value; draw(); } }), all.length > 0 && add(), h("button", { onclick: () => editFolder(folder) }, "Edit folder")),
+  rows.el, none, h("div", { className: "bar picked", hidden: !all.length }, h("button", { onclick: () => tick(visible(), true) }, "Select all"), h("button", { onclick: () => { F.picked.clear(); tick([], false); } }, "Select none"), note, out, move));
+  draw(at); say();
 }
-function newFolder() {
-  askLine("New folder", "Name of the folder", h("input", { maxLength: 100, autocomplete: "off" }), "Make it", async (folder) => { const r = await api("/api/folders", "POST", { folder }); closeDialog(); await reloadKept(); toast(`Made the folder ${r.folder}.`); });
+function newFolder(name = "") {
+  askLine("New folder", "Name", h("input", { value: name, maxLength: 100, autocomplete: "off" }), "Make folder", async (folder) => { const r = await api("/api/folders", "POST", { folder }); closeDialog(); setFolded(`open:playlists:${r.folder}`, true); await loadLists(); showFolder(r.folder); });
+}
+/** Choose which lists go in the folder, those without one first. */
+function addLists(folder) {
+  const all = S.lists.map((l) => [l, folderFor(l)]).filter(([, f]) => f !== folder).sort(([, a], [, b]) => !!a - !!b), picked = new Set(), box = h("div", { className: "choices" });
+  const go = h("button", { className: "primary", disabled: true }, "Add"), say = () => { go.disabled = !picked.size; go.textContent = picked.size ? `Add ${plural(picked.size, "list")}` : "Add"; };
+  const shown = () => all.filter(([l]) => (" " + fold(l.title)).includes(" " + fold(find.value)));
+  const draw = () => { const some = shown(); box.replaceChildren(...(some.length ? some.map(([l, f]) => h("label", { className: "check" }, h("input", { type: "checkbox", checked: picked.has(l), onchange: (e) => { e.target.checked ? picked.add(l) : picked.delete(l); say(); } }), h("span", {}, l.title, h("span", { className: "soft" }, ` ${f ? `in 📁 ${f}` : whatIs(l)}`)))) : [h("p", { className: "soft" }, all.length ? "No list with that name." : "There are no other lists.")])); };
+  const find = h("input", { type: "search", placeholder: "Find a list", "aria-label": "Find a list to add", oninput: draw });
+  dialog(h("form", { onsubmit: (e) => { e.preventDefault(); if (picked.size) { closeDialog(); putIn([...picked], folder); } } }, h("h2", {}, `Add lists to ${folder}`), find, box,
+    h("div", { className: "buttons" }, h("button", { type: "button", onclick: () => { for (const [l] of shown()) picked.add(l); draw(); say(); } }, "Select all"), h("span", { className: "grow" }), h("button", { type: "button", onclick: closeDialog }, "Cancel"), go)));
+  draw(); find.focus();
 }
 function moveLists(list) {
   askLine(`Move ${plural(list.length, "list")}`, "Folder. Choose one, or type a new name to make one.", folderInput("", () => {}), "Move", async (folder) => { if (!folder) throw new Error("Give the folder a name."); closeDialog(); await putIn(list, folder); }, folderNames());
@@ -71,10 +70,10 @@ const putIn = (list, folder) => attempt(async () => {
   const code = S.folders[to]?.code, moved = new Set(list.map(listId)), plan = code ? await api("/api/folders/plan", "POST", { folder: to, code }, false) : { names: [] };
   const text = to ? `Moved ${plural(list.length, "list")} to ${to}.` : `Took ${plural(list.length, "list")} out of the folder.`;
   // Names in Plex only change if you ask for it.
-  plan.names.some((r) => moved.has(`playlist/${r.key}`)) ? toast(`${text} The names in Plex are the same.`, `Put ${code} in front`, () => previewNames(to, code, plan)) : toast(text);
+  plan.names.some((r) => moved.has(`playlist/${r.key}`)) ? toast(text, `Put ${code} in front of the names`, () => previewNames(to, code, plan)) : toast(text);
 });
 async function deleteFolder(folder) {
-  if (!(await ask(`Delete the folder ${folder}?`, "Only the folder goes. Its lists stay, here and in Plex, and keep their names.", "Delete folder", true))) return;
+  if (!(await ask(`Delete the folder ${folder}?`, "Its lists stay. They move out of the folder.", "Delete folder", true))) return;
   await attempt(async () => { await api("/api/folders/drop", "POST", { folder }); await reloadKept(); toast(`Deleted the folder ${folder}.`, "Undo", async () => { await api("/api/folders/restore", "POST", {}); await reloadKept(); toast("The folder is back."); }); });
 }
 
@@ -95,7 +94,7 @@ function editFolder(old) {
         if (plan.names.length) previewNames(to, code.value.trim(), plan); else toast("Saved.");
       });
     } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, "Edit folder"), h("label", { className: "field" }, "Name of the folder", name), h("label", { className: "field" }, "Short name, in front of the playlists you make from kept lists in this folder.", code), why("codes"), example,
+  } }, h("h2", {}, "Edit folder"), h("label", { className: "field" }, "Name of the folder", name), (some.length > 0 || f.code) && h("label", { className: "field" }, "Short name, in front of its playlists in Plex", code), (some.length > 0 || f.code) && why("codes"), example,
   f.undo > 0 && h("button", { type: "button", onclick: () => oldNames(old) }, `Put ${plural(f.undo, "old name")} back`), error, h("div", { className: "buttons" }, h("button", { type: "button", className: "danger", onclick: () => deleteFolder(old) }, "Delete folder"), h("span", { className: "grow" }), h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   name.focus(); name.select();
 }

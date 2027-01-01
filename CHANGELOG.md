@@ -1,5 +1,11 @@
 # Changes
 
+## 1.14.1
+
+- **Folders are easier to find:** **New folder** is in the side panel, right under Playlists. Clicking a folder shows what is in it, with **Add lists** to put more there.
+- The first load says that it is loading, shows everything when it is done, and tries again by itself if something didn't answer.
+- After an update, an open page reloads by itself, unless you are in the middle of something.
+
 ## 1.14.0
 
 - **Your own folders** for playlists and collections: press **Folders** in the side panel to make them, tick lists and move many at once. You can also choose a folder when you make or edit a list. Folders are only in Shelfgap, and moving a list changes nothing in Plex.

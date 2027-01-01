@@ -36,13 +36,21 @@ async function call(url, method, data) {
     r = await fetch(url, { method, headers: { "X-Shelfgap": document.body.dataset.version, ...(data ? { "Content-Type": "application/json" } : {}) }, body: data && JSON.stringify(data) });
   } catch { throw new Error("Can't reach Shelfgap. Is the container running?"); }
   const now = r.headers.get("X-Shelfgap-Version");
-  if (now && now !== document.body.dataset.version) $("updated").hidden = false;
+  if (now && now !== document.body.dataset.version) outdated(now);
   const out = await r.json().catch(() => ({}));
   if (r.status === 401 && out.login) location.replace("/login");
   if (!r.ok) throw new Error(out.error || `Shelfgap answered with an error (${r.status}).`);
   return out;
 }
 $("updated").onclick = () => location.reload();
+const born = touched; // the same until you do something on the page
+/** Shelfgap was updated. The page reloads by itself, once, if that can't take anything away from you. */
+function outdated(now) {
+  $("updated").hidden = false;
+  const idle = Date.now() - touched > 20000 || touched === born, clean = !$("dialog").open && !S.imported && !S.batch && !S.picked.size && !S.target && !K.picked.size && !F.picked.size && !busyNow.size && !document.querySelector("#main input[type=checkbox]:checked") && ![...document.querySelectorAll("#main textarea")].some((x) => x.value);
+  if (!idle || !clean || sessionStorage.getItem("reloaded-for") === now) return;
+  sessionStorage.setItem("reloaded-for", now); location.reload();
+}
 // Back at a page that was left open: see if Shelfgap was updated meanwhile.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) call("/api/status", "GET").catch(() => {}); });
 let toastTimer;
@@ -205,6 +213,15 @@ async function loadLibrary() {
   S.items = data.items; S.sections = data.sections;
   S.byKey = new Map(data.items.map((i) => [i.key, i]));
 }
+/** Draws the page again after the library or the lists were read, unless you are busy there. */
+function redraw() {
+  const v = S.view;
+  if ($("dialog").open) return;
+  if (v.name === "library") { const q = document.activeElement === $("search"); showLibrary(true); if (q) $("search")?.focus(); }
+  else if (v.name === "folder") showFolder(F.folder, folderRows.at);
+  else if (v.name === "import" && v.tab === "sources" && !v.one) showKept(keptRows.at);
+  else if (v.name === "list" && S.tab === "missing") openList(S.open, false, "missing");
+}
 async function loadLists() {
   const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   const [all, kept] = await Promise.all([api("/api/lists"), api("/api/saved"), loadCharts(), api("/api/recipes").then((r) => { Q.recipes = r.recipes; })]);
@@ -270,11 +287,13 @@ function drawSide() {
     h("button", { className: "pin", "aria-pressed": String(l.pinned), "aria-label": `${l.pinned ? "Unpin" : "Pin"} ${l.title}`, title: l.pinned ? "Unpin" : "Pin to the top", "data-f": `${g.id}/pin/${l.kind}/${l.key}`,
       onclick: () => attempt(async () => { await api(path(l) + "/pin", "POST", { pinned: !l.pinned }); l.pinned = !l.pinned; drawSide(); }) }, icon("pin")));
   // Lists made from kept lists in a folder stand behind one line with its name.
-  const shelf = (g, lists) => (q || g.id === "pins" ? lists.map((l) => row(l, g)) : [...byFolder(lists), ...(g.id === "playlists" ? bareFolders() : [])].flatMap(([f, some]) => {
+  const shelf = (g, lists) => (q || g.id === "pins" ? lists.map((l) => row(l, g)) : sorted([...byFolder(lists), ...(g.id === "playlists" ? bareFolders() : [])]).flatMap(([f, some]) => {
     if (!f) return some.map((l) => row(l, g));
-    const id = `open:${g.id}:${f}`, open = folded.has(id), ready = some.filter((l) => savedFor(l)?.ready > 0).length, here = !open && some.some((l) => same(l, S.view));
-    return [h("div", { className: "list" + (here ? " here" : ""), style: g.hue == null ? "" : `--h:${g.hue}` }, h("button", { className: "open", "aria-expanded": String(open), "data-f": id, title: f, onclick: () => { setFolded(id, !open); drawSide(); } },
-      h("span", { className: "chev", "aria-hidden": "true" }), h("span", { className: "name" }, `📁 ${f}`), !open && ready > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${ready} ready`), h("span", { className: "n" }, some.length.toLocaleString())),
+    const id = `open:${g.id}:${f}`, open = folded.has(id), ready = some.filter((l) => savedFor(l)?.ready > 0).length, here = S.view.name === "folder" && F.folder === f || !open && some.some((l) => same(l, S.view));
+    return [h("div", { className: "list dir" + (here ? " here" : ""), style: g.hue == null ? "" : `--h:${g.hue}` },
+      h("button", { className: "turn", "aria-expanded": String(open), "aria-label": `${open ? "Close" : "Open"} ${f}`, "data-f": id, onclick: () => { setFolded(id, !open); drawSide(); } }, h("span", { className: "chev", "aria-hidden": "true" })),
+      h("button", { className: "open", title: f, "data-f": "go" + id, "aria-current": S.view.name === "folder" && F.folder === f ? "page" : null, onclick: () => { setFolded(id, true); showFolder(f); } },
+        h("span", { className: "name" }, `📁 ${f}`), !open && ready > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${ready} ready`), h("span", { className: "n" }, some.length.toLocaleString())),
       h("button", { className: "pin", "aria-label": `Edit the folder ${f}`, title: "Edit folder", "data-f": "edit" + id, onclick: () => editFolder(f) }, icon("sliders"))),
     ...(open ? some.map((l) => row(l, g, f)) : [])];
   }));
@@ -287,6 +306,7 @@ function drawSide() {
     return [h("section", { className: "group", style: g.hue == null ? "" : `--h:${g.hue}` },
       h("h3", {}, head(g.id, open, icon(g.icon), h("span", { className: "name" }, g.title, g.what && h("span", { className: "sr" }, ` ${g.what.toLowerCase()}`)),
         !open && waiting > 0 && h("span", { className: "badge", title: "Lists with titles ready to add" }, `${waiting} ready`), h("span", { className: "n" }, q ? `${lists.length} of ${g.lists.length}` : g.lists.length.toLocaleString()))),
+      open && !q && g.id === "playlists" && h("button", { className: "add-folder", "data-f": "new-folder", onclick: () => newFolder() }, "＋ New folder"),
       open && (lists.length || (!q && g.id === "playlists" && bareFolders().length) ? shelf(g, lists) : h("p", { className: "soft" }, "None yet. Use New to make one.")))];
   });
   // The heading between playlists and the libraries' collections.
@@ -305,7 +325,7 @@ function drawSide() {
   const ids = full.map((g) => g.id), anyOpen = ids.some((id) => !folded.has(id));
   $("side-fold").textContent = anyOpen ? "Fold all" : "Unfold all"; $("side-fold").disabled = !!q;
   $("side-fold").onclick = () => { for (const id of ids) setFolded(id, anyOpen); for (const id of [...folded]) if (anyOpen && id.startsWith("open:")) setFolded(id, false); drawSide(); };
-  let tool = false; $("side-folders").setAttribute("aria-pressed", String(S.view.name === "folders"));
+  let tool = false;
   for (const b of document.querySelectorAll("#settings-menu [data-tool]")) S.view.name === b.dataset.tool ? (tool = true, b.setAttribute("aria-current", "page")) : b.removeAttribute("aria-current");
   $("settings").classList.toggle("on", tool);
   for (const n of ["library", "import", "missing", "wanted", "trash"]) S.view.name === n ? $("nav-" + n).setAttribute("aria-current", "page") : $("nav-" + n).removeAttribute("aria-current");
@@ -451,8 +471,8 @@ function newList(items = [], name = "") {
   const sections = [...new Set(items.map((i) => i.section))];
   const canCollect = sections.length < 2 && items.every((i) => S.byKey.has(i.key));
   const title = h("input", { value: name, required: true, maxLength: 200 });
-  const kind = h("select", {}, h("option", { value: "playlist" }, "Playlist"),
-    ...S.sections.filter((s) => canCollect && (!items.length || s.id === sections[0])).map((s) => h("option", { value: s.id }, `Collection in ${s.title}`)));
+  const kind = h("select", { onchange: (e) => { if (e.target.value === "folder") newFolder(title.value); } }, h("option", { value: "playlist" }, "Playlist"),
+    ...S.sections.filter((s) => canCollect && (!items.length || s.id === sections[0])).map((s) => h("option", { value: s.id }, `Collection in ${s.title}`)), !items.length && h("option", { value: "folder" }, "Folder for lists"));
   const summary = h("textarea", { rows: 2 }), folder = folderInput("", () => {});
   const error = h("p", { className: "error", role: "alert" });
   const save = h("button", { className: "primary" }, "Create");
@@ -473,7 +493,7 @@ function newList(items = [], name = "") {
       toast(`Created ${made.title}${r.added ? ` with ${plural(r.added, list.kind === "playlist" ? "video" : "title")}` : ""}.`);
     } catch (err) { error.textContent = err.message; save.disabled = false; }
   } }, h("h2", {}, items.length ? `New list from ${plural(items.length, "title")}` : "New list"),
-  h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Folder, only in Shelfgap", folder), folderNames(), h("label", { className: "field" }, "Description, if you want one", summary),
+  h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Kind", kind), h("label", { className: "field" }, "Folder, if you like", folder), folderNames(), h("label", { className: "field" }, "Description, if you want one", summary),
   !canCollect && h("p", { className: "soft" }, "Collections hold titles from one library, so this selection can only be a playlist."),
   error, h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), save)));
   title.focus();
@@ -674,7 +694,7 @@ function editList(l, credit) {
   dialog(h("form", { onsubmit: async (e) => {
     e.preventDefault();
     try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); if (folder.value.trim() !== was) await api("/api/folders/place", "POST", { lists: [{ kind: l.kind, key: l.key }], folder: folder.value }); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Folder, only in Shelfgap", folder), folderNames(), h("label", { className: "field" }, "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
+  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Folder, if you like", folder), folderNames(), h("label", { className: "field" }, "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
   h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   title.focus();
 }
@@ -1127,34 +1147,34 @@ let polling, lastRead = 0;
 async function poll() {
   clearTimeout(polling);
   let st;
-  try { st = await api("/api/status", "GET", undefined, false); } catch (e) { $("sync").textContent = e.message; polling = setTimeout(poll, 10000); return null; }
+  try { st = await api("/api/status", "GET", undefined, false); } catch (e) { $("sync").textContent = e.message; polling = setTimeout(poll, S.loaded ? 10000 : 3000); return null; }
   S.password = st.password;
   const ago = Math.round((Date.now() / 1000 - st.synced) / 60);
   $("sync").textContent = st.syncing ? `Reading library: ${st.read.toLocaleString()} titles` : st.sync_error ? st.sync_error
     : st.synced ? `${st.count.toLocaleString()} titles, updated ${ago < 1 ? "just now" : ago < 90 ? ago + " min ago" : Math.round(ago / 60) + " h ago"}` : "";
   $("refresh").disabled = st.syncing || !st.server;
-  if (st.server && st.synced !== lastRead) {
-    lastRead = st.synced;
-    await attempt(async () => { await loadLibrary(); await loadLists(); filterFields = null; await findMore(); });
-    loadDrives();
-    if (S.view.name === "list" && S.tab === "missing" && !$("dialog").open) openList(S.open, false, "missing");
-    if (S.view.name === "library" && !$("dialog").open) {
-      const q = document.activeElement === $("search"); showLibrary(true); if (q) $("search")?.focus();
+  if (st.server && (!S.loaded || st.synced !== lastRead)) {
+    try {
+      await holding(async () => { await Promise.all([loadLibrary(), loadLists()]); filterFields = null; await findMore(); });
+      lastRead = st.synced; // only now, so that a load that failed is tried again
+      S.loaded = true; clearInterval(pinTimer); document.body.classList.remove("starting");
+      drawSide(); redraw(); loadDrives();
+    } catch (e) {
+      $("sync").textContent = `${e.message} Trying again…`;
+      polling = setTimeout(poll, 3000); return st;
     }
-  }
-  polling = setTimeout(poll, st.syncing ? 1500 : 30000);
+  } else if (!S.loaded && !st.server && S.setup !== `${st.signed_in}${st.error}`) { S.setup = `${st.signed_in}${st.error}`; showSetup(st); }
+  polling = setTimeout(poll, st.syncing ? 1500 : S.loaded ? 30000 : 5000);
   return st;
 }
-async function start() {
-  const st = await poll();
-  if (!st) return;
-  if (!st.server) return showSetup(st);
-  await attempt(loadLists);
-  showLibrary();
+/** Until the library and the lists are here, there is nothing to choose from, so the page says that it is loading. */
+function start() {
+  document.body.classList.add("starting"); S.setup = null;
+  $("main").replaceChildren(h("div", { className: "empty soft" }, h("p", {}, "Loading your library and lists…")));
+  return poll();
 }
 $("nav-library").onclick = () => { S.target = null; if (S.person) leavePerson(); showLibrary(); };
 $("nav-trash").onclick = showTrash;
-$("side-folders").onclick = () => { Object.assign(F, { folder: null, q: "" }); showFolders(); };
 setUpSettings();
 $("nav-import").onclick = showImport;
 $("nav-missing").onclick = () => showMissing();

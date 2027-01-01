@@ -335,7 +335,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
 
     @app.get("/")
     def index():
-        return render_template("index.html", version=version(), release=__version__)
+        return Response(render_template("index.html", version=version(), release=__version__), headers={"Cache-Control": "no-cache"})
 
     @app.get("/login")
     def login_page():

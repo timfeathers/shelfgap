@@ -165,10 +165,9 @@ heading. If it was one list after all, press **It's one list**.
 
 ### Folders
 
-**Folders** in the side panel puts playlists and collections in folders. Make a folder, tick lists, and press **Move to
-folder**. A playlist made from a kept list starts in the folder of that list, until you move it. Deleting a folder keeps
-everything that was in it. Folders are only in Shelfgap, because Plex has none for playlists, and moving a list never
-changes its name in Plex by itself.
+Keep playlists and collections together in folders. Press **New folder** under Playlists in the side panel, then **Add
+lists**. Click a folder to see what is in it, to move lists or take them out, and to change its name. A playlist made from
+a kept list starts in the folder of that list. Deleting a folder keeps its lists.
 
 ### Kept lists and the combined ranking
 
@@ -176,8 +175,6 @@ changes its name in Plex by itself.
 folders if you like, and don't fill up Plex. Tick the ones you want there and press **Make playlists in Plex**. Each
 folder has a short name, such as CC, that stands in front of its playlists, so they stay together and you can still read the
 rest below a poster. Press **Edit** at a folder to change it: you see the new names first, and can put the old ones back. **More** takes them out of Plex again.
-The side panel shows the playlists of a folder as one line that you can open. Plex itself has no folders for playlists, so
-there only the words in front of the names keep them together.
 
 **Duplicate lists** in the Settings menu finds playlists and kept lists that you have twice. The newest copy is kept, and the
 others are ticked for you if their titles are mostly the same. You see them all before anything goes, and **Undo** or
@@ -237,8 +234,8 @@ Also in the Settings menu, and behind **Why?** next to a choice.
 ### Short names in front of playlists
 
 Plex shows playlists as a grid of posters and cuts off long names, so a long folder name in front would hide the part
-that tells them apart. Plex also has no folders for playlists. A short name such as CC keeps the playlists of a folder
-next to each other when they are sorted by name, and leaves room for the rest.
+that tells them apart. Plex has no folders for playlists either, so your folders are in Shelfgap only. In Plex, a
+short name such as CC keeps the playlists of a folder next to each other when they are sorted by name.
 
 ### Lists that stay in Shelfgap
 

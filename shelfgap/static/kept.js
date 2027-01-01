@@ -24,6 +24,7 @@ const saveOff = () => localStorage.setItem("sources-off", JSON.stringify([...R.o
 const folderInput = (value, set) => h("input", { value: value || "", maxLength: 100, placeholder: "No folder", "aria-label": "Folder", list: "folders", autocomplete: "off", oninput: (e) => set(e.target.value) });
 const folderNames = () => h("datalist", { id: "folders" }, folders().map((f) => h("option", { value: f })));
 
+let keptRows;
 function showKept(at = 0) {
   openTab("sources");
   if (K.folder !== null && !S.folders[K.folder]) K.folder = null;
@@ -37,7 +38,7 @@ function showKept(at = 0) {
   const under = (data) => data.flatMap((x) => (x.dir ? x.lists : [x]));
   const tick = (list, on) => { for (const c of list) on ? K.picked.add(c.id) : K.picked.delete(c.id); rows.paint(); say(); };
   const usedAs = (c) => { const l = inPlex(c); return l.length ? `In Plex: ${names(l.map((x) => x.title), 2)}` : ""; };
-  const rows = new Rows((x) => {
+  const rows = keptRows = new Rows((x) => {
     if (x.dir) {
       const n = x.lists.filter((c) => K.picked.has(c.id)).length, there = x.lists.filter((c) => inPlex(c).length).length;
       return h("div", { className: "row folder" + (n ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: n > 0 && n === x.lists.length, disabled: !x.lists.length, indeterminate: n > 0 && n < x.lists.length, "aria-label": `Choose all in ${x.dir}`, "data-f": "d" + x.dir, onchange: (e) => tick(x.lists, e.target.checked) })),
@@ -62,7 +63,7 @@ function showKept(at = 0) {
     : [h("div", { className: "empty" }, h("h1", {}, "No lists yet"), h("p", {}, "Every list you import is kept here as it was published. You can sort them into folders, make playlists of the ones you like, or combine them all into one ranking."))]));
   if (S.charts.length) { redraw(at); say(); }
 }
-const reloadKept = async () => { await loadLists(); if (S.view.name === "folders") showFolders(F.at); if (S.view.name === "import" && S.view.tab === "sources") showKept(K.at); };
+const reloadKept = async () => { await loadLists(); if (S.view.name === "folder") showFolder(F.folder); if (S.view.name === "import" && S.view.tab === "sources") showKept(K.at); };
 
 /** A small form: a heading, a line to fill in and what to do with it. */
 function askLine(title, label, input, yes, go, ...more) {
@@ -117,7 +118,7 @@ function makePlaylists(list) {
 
 /** One kept list and its titles. */
 async function openKept(id) {
-  openTab("sources");
+  openTab("sources"); S.view.one = id;
   const view = S.view;
   await attempt(async () => {
     const c = await api("/api/charts/" + id, "GET", undefined, "Opening the list…");
