@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS series (id INTEGER PRIMARY KEY, name TEXT, poster TEX
 CREATE TABLE IF NOT EXISTS followed (id INTEGER PRIMARY KEY, name TEXT, films TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS unwanted (mark TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS sources (kind TEXT, key INTEGER, tmdb INTEGER, at INTEGER, news TEXT, PRIMARY KEY (kind, key));
-CREATE TABLE IF NOT EXISTS charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT, folder TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT, folder TEXT DEFAULT '', person TEXT);
 CREATE TABLE IF NOT EXISTS placed (kind TEXT, key INTEGER, folder TEXT, PRIMARY KEY (kind, key));
 CREATE TABLE IF NOT EXISTS chart_use (kind TEXT, key INTEGER, chart INTEGER, PRIMARY KEY (kind, key, chart));
 CREATE TABLE IF NOT EXISTS resting (id INTEGER PRIMARY KEY AUTOINCREMENT, info TEXT, data TEXT);
@@ -64,6 +64,8 @@ class Store:
             db.executescript(SCHEMA)
             if "folder" not in [r["name"] for r in db.execute("PRAGMA table_info(charts)")]:
                 db.execute("ALTER TABLE charts ADD COLUMN folder TEXT DEFAULT ''")
+            if "person" not in [r["name"] for r in db.execute("PRAGMA table_info(charts)")]:
+                db.execute("ALTER TABLE charts ADD COLUMN person TEXT")  # "director 240": a filmography, with TMDB's number
             if fresh:  # lists imported before sources were kept apart become one source each, without an order
                 for r in db.execute("SELECT kind,key,name,data FROM saved ORDER BY name COLLATE NOCASE").fetchall():
                     rows = [{**{f: x.get(f) for f in ("title", "year", "imdb", "tmdb", "kind", "original")}, "key": x.get("got"), "no": x.get("no") or [], "rank": None}
@@ -165,7 +167,7 @@ class Store:
             out = []
             for r in db.execute("SELECT * FROM charts ORDER BY name COLLATE NOCASE, id"):
                 data = json.loads(r["data"])
-                out.append({"id": r["id"], "name": r["name"], "link": r["link"], "at": r["at"], "ranked": bool(r["ranked"]), "tmdb": r["tmdb"], "folder": r["folder"] or "",
+                out.append({"id": r["id"], "name": r["name"], "link": r["link"], "at": r["at"], "ranked": bool(r["ranked"]), "tmdb": r["tmdb"], "folder": r["folder"] or "", "person": r["person"],
                             "count": len(data), "lists": uses.get(r["id"], []), **({"rows": data} if rows else {})})
             return out
 
@@ -178,7 +180,7 @@ class Store:
 
     def chart_edit(self, number, **fields):
         with self.db() as db:
-            for f in ("name", "link", "ranked", "folder", "data"):
+            for f in ("name", "link", "ranked", "folder", "data", "at", "person"):
                 if f in fields:
                     db.execute(f"UPDATE charts SET {f}=? WHERE id=?", (fields[f], number))
 

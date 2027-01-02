@@ -67,10 +67,10 @@ function showKept(at = 0) {
   const none = h("div", { className: "empty", hidden: true }, h("p", {}, "Nothing fits what you chose above."));
   const redraw = (n = 0) => { const data = visible(); rows.el.hidden = !data.length; none.hidden = data.length > 0; rows.set(data, n); };
   $("main").replaceChildren(importTabs("sources"), ...(S.charts.length ? [
-    h("div", { className: "bar" }, !top && h("button", { onclick: () => { Object.assign(K, { folder: null, q: "" }); showKept(); } }, "‹ All folders"), h("h1", { className: "wide" }, top ? plural(S.charts.length, "kept list") : `📁 ${K.folder}`), !top && K.folder && h("button", { onclick: () => openRanking(K.folder) }, "Most listed"), !top && K.folder && h("button", { onclick: () => editFolder(K.folder) }, "Edit folder"),
+    h("div", { className: "bar" }, !top && h("button", { onclick: () => { Object.assign(K, { folder: null, q: "" }); showKept(); } }, "‹ All folders"), h("h1", { className: "wide" }, top ? plural(S.charts.length, "kept list") : `📁 ${K.folder}`), !top && K.folder && listsIn(K.folder).length > 0 && h("button", { onclick: () => openRanking(K.folder) }, "Most listed"), !top && K.folder && h("button", { onclick: () => editFolder(K.folder) }, "Edit folder"),
       h("input", { type: "search", value: K.q, placeholder: "Find a list", "aria-label": "Find a list", oninput: (e) => { K.q = e.target.value; redraw(); } }),
       h("select", { "aria-label": "Which lists", onchange: (e) => { K.show = e.target.value; redraw(); } }, [["", "All lists"], ["plex", "In Plex"], ["not", "Not in Plex"]].map(([v, t]) => h("option", { value: v, selected: K.show === v }, t)))),
-    top && h("div", { className: "bar tools" }, why("kept", "Why keep lists here?")), rows.el, none, h("div", { className: "bar picked" }, h("button", { onclick: () => tick(under(visible()), true) }, "Select all"), h("button", { onclick: () => { K.picked.clear(); tick([], false); } }, "Select none"), note, move, more, from, make)]
+    top ? h("div", { className: "bar tools" }, why("kept", "Why keep lists here?")) : "", rows.el, none, h("div", { className: "bar picked" }, h("button", { onclick: () => tick(under(visible()), true) }, "Select all"), h("button", { onclick: () => { K.picked.clear(); tick([], false); } }, "Select none"), note, move, more, from, make)]
     : [h("div", { className: "empty" }, h("h1", {}, "No lists yet"), h("p", {}, "Every list you import is kept here as it was published. You can sort them into folders, make playlists of the ones you like, or see which titles are on the most of them."))]));
   if (S.charts.length) { redraw(at); say(); }
 }
@@ -90,10 +90,10 @@ function moveTo(list) {
   });
 }
 function moreFor(list) {
-  const counted = list.filter((c) => !R.off.has(c.id)), ids = list.map((c) => c.id);
+  const able = list.filter((c) => !c.person), counted = able.filter((c) => !R.off.has(c.id)), ids = list.map((c) => c.id);
   const count = (on) => { for (const id of ids) on ? R.off.delete(id) : R.off.add(id); saveOff(); closeDialog(); showKept(); };
   dialog(h("div", { className: "stack" }, h("h2", {}, list.length === 1 ? list[0].name : plural(list.length, "list")),
-    counted.length > 0 && h("button", { onclick: () => count(false) }, "Leave out of Most listed"), counted.length < list.length && h("button", { onclick: () => count(true) }, "Count in Most listed"),
+    counted.length > 0 && h("button", { onclick: () => count(false) }, "Leave out of Most listed"), counted.length < able.length && h("button", { onclick: () => count(true) }, "Count in Most listed"),
     h("button", { className: "danger", onclick: async () => {
       if (!(await ask(`Delete ${list.length === 1 ? list[0].name : plural(list.length, "list")} from Shelfgap?`, "Playlists and collections made from them stay in Plex. To get a list back you have to import it again.", "Delete", true))) return;
       await attempt(async () => { await api("/api/charts/drop", "POST", { charts: ids }); K.picked.clear(); await reloadKept(); toast(`Deleted ${plural(list.length, "list")}.`); });
@@ -107,7 +107,7 @@ async function makePlaylists(list) {
   const old = list.filter((c) => inPlex(c).length), empty = list.filter((c) => !c.have && !old.includes(c)), todo = list.filter((c) => c.have && !old.includes(c));
   if (!todo.length) return void toast(old.length ? "These are in Plex already." : "You have none of these titles yet.");
   const folder = todo.every((c) => c.folder === todo[0].folder) ? todo[0].folder : "", coded = todo.filter((c) => S.folders[c.folder]?.code != null);
-  const input = h("input", { value: folder ? suggestCode(folder) : "", maxLength: 12 }), title = (c) => withCode(S.folders[c.folder]?.code ?? input.value, c.name), episodes = todo.reduce((n, c) => n + c.episodes, 0);
+  const input = h("input", { value: folder && !todo.every((c) => c.person) ? suggestCode(folder) : "", maxLength: 12 }), title = (c) => withCode(S.folders[c.folder]?.code ?? input.value, c.name), episodes = todo.reduce((n, c) => n + c.episodes, 0);
   const example = h("p", { className: "soft", style: "margin:0" }), show = () => { example.textContent = `In Plex: ${names(todo.map((c) => `“${title(c)}”`), 3)}`; };
   input.addEventListener("input", show); show();
   const skipped = [old.length && `${plural(old.length, "list is", "lists are")} in Plex already`, empty.length && `you have none of the titles on ${plural(empty.length, "list")}`].filter(Boolean).join(", and ");

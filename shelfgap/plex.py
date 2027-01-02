@@ -170,6 +170,16 @@ class Plex:
         keys = [int(e.get("ratingKey")) for e in data if e.get("ratingKey")]
         return keys, _int(data.get("totalSize")) or len(keys)
 
+    def credited(self, section, field):
+        """{name: keys of the movies}, as far as Plex's bulk list says: all directors, but only the first few actors."""
+        out, tag = {}, {"director": "Director", "actor": "Role"}[field]
+        rest = ",".join(x for x in "Media,Genre,Director,Writer,Role,Country,Guid,Rating,Image,UltraBlurColors".split(",") if x != tag)
+        for el in self.pages(f"/library/sections/{section}/all", type=TYPES["movie"], excludeElements=rest):
+            for person in el.findall(tag):
+                if person.get("tag"):
+                    out.setdefault(person.get("tag").strip(), set()).add(int(el.get("ratingKey")))
+        return out
+
     def uri(self, keys):
         return f"{self.server._uriRoot()}/library/metadata/{','.join(map(str, keys))}"
 

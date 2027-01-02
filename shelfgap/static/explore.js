@@ -135,7 +135,8 @@ function personBar() {
   const held = (r) => S.items.reduce((n, i) => n + p.sets[r].has(i.key), 0).toLocaleString(), roles = Object.keys(ROLES).filter((r) => p.sets[r]?.size);
   const tab = (id, text) => h("button", { "aria-pressed": String(p.tab === id), onclick: () => { p.tab = id; S.libAt = 0; showLibrary(true); } }, text);
   return [h("div", { className: "bar person" }, h("button", { onclick: backFromPerson }, "‹ Back"), h("h1", {}, p.name),
-    h("div", { className: "tabs" }, tab("all", `In your library ${held("all")}`), roles.length > 1 && roles.map((r) => tab(r, `${ROLES[r]} ${held(r)}`)), tab("missing", "Movies you don't have")))];
+    h("div", { className: "tabs" }, tab("all", `In your library ${held("all")}`), roles.length > 1 && roles.map((r) => tab(r, `${ROLES[r]} ${held(r)}`)), tab("missing", "Movies you don't have")),
+    Object.keys(FILM_ROLES).filter((r) => p.sets[r]?.size).map((r) => h("button", { title: `Everything ${p.name} ${FILM_ROLES[r].did}, with what you don't have`, onclick: () => personList(p.name, r) }, FILM_ROLES[r].make)))];
 }
 function keyForm(refused, what, go) {
   const input = h("input", { autocomplete: "off", required: true, "aria-label": "TMDB key" });

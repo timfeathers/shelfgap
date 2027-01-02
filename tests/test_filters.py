@@ -115,3 +115,11 @@ def test_a_change_to_a_list_keeps_what_is_known_about_people(cast):
     asked.clear()
     f.values("collection")
     assert asked
+
+
+def test_directors_and_actors_of_your_movies(cast):
+    m = cast["movies"]
+    found = cast["plex"].credited(next(i["section"] for i in cast["plex"].read_library()[1] if i["key"] == m[0]), "director")
+    assert {m[0], m[2], m[4], m[6]} <= found["Bo Reyes"] and not found["Bo Reyes"] & found["Zed Both"]
+    rows = {name: owned for name, owned, _ in ask(cast, "GET", "/api/people?role=actor")["people"]}
+    assert rows["Actor 2"] >= 1

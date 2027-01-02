@@ -97,6 +97,17 @@ class Filters:
         return [{"field": name, "title": f["title"], "kind": f["kind"], "types": sorted({kinds[s] for s, _ in f["where"]})}
                 for name, f in self._offered().items()]
 
+    def credited(self, field):
+        """{name: keys of the movies you own} for directors or actors."""
+        def read():
+            out = {}
+            for section, kind in self._sections():
+                if kind == "movie":
+                    for name, keys in self.plex.credited(section, field).items():
+                        out.setdefault(name, set()).update(keys)
+            return out
+        return self._once("credited " + field, read)
+
     def _field(self, name):
         try:
             return self._offered()[name]

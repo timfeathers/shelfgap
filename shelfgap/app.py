@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, session
@@ -863,6 +864,90 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             store.unfollow(data["id"])
         return jsonify(ok=True)
 
+    # --- lists of what someone directed or acted in ---
+
+    def role_in(data):
+        if data.get("role") not in people.ROLES:
+            raise ValueError("Expected directors or actors")
+        return data["role"]
+
+    def owned_with(name, role, items):
+        """The movies you own by someone, which tell namesakes apart."""
+        keys = next((k for n, k in filters().credited(role).items() if importer.key(n) == importer.key(name)), ())
+        return [i for i in items if i["key"] in keys]
+
+    @app.get("/api/people")
+    def show_people():
+        """Everyone who directed or acted in your movies, and how often those are on the lists you keep."""
+        role, listed = role_in(request.args), {}
+        for t in charts.combine([c for c in store.charts(rows=True) if not c["person"]], store.for_matching(), "count"):
+            if t["key"]:
+                listed[t["key"]] = len(t["places"])
+        return jsonify(people=[[name, len(keys), sum(listed.get(k, 0) for k in keys)] for name, keys in filters().credited(role).items()])
+
+    @app.post("/api/people/names")
+    def read_names():
+        found, sure = people.names(str(body().get("text") or ""))
+        if not found:
+            raise ValueError("No names found in that. Paste one name on each line, or a page with a list of people.")
+        return jsonify(names=found, sure=sure)
+
+    @app.post("/api/people/find")
+    def find_people():
+        data = body()
+        role, some, strict = role_in(data), data.get("names"), not data.get("sure")
+        if not isinstance(some, list) or len(some) > 10 or not all(isinstance(n, dict) and isinstance(n.get("name"), str) for n in some):
+            raise ValueError("Expected up to 10 names")
+        if data.get("tmdb_key"):
+            store.set("tmdb_key", str(data["tmdb_key"]).strip())
+        items, key = store.for_matching(), store.get("tmdb_key")
+        owned = [owned_with(n["name"], role, items) for n in some]
+
+        def find(n, mine):
+            imdb = n.get("imdb") if re.fullmatch(r"nm\d+", str(n.get("imdb") or "")) else None
+            return people.identify(n["name"][:200], role, mine, key, imdb, strict)
+        try:
+            with ThreadPoolExecutor(5) as pool:
+                found = list(pool.map(find, some, owned))
+        except importer.NeedKey:
+            return jsonify(need_key=True, refused=bool(key))
+        return jsonify(people=[f and {**f, "owned": len(o)} for f, o in zip(found, owned)])
+
+    @app.post("/api/people/list")
+    def list_person():
+        """Keep a list of someone's movies. Made again, it takes the place of the one from before."""
+        data = body()
+        role, name, number, items = role_in(data), str(data.get("name") or "").strip()[:200], data.get("person"), store.for_matching()
+        if data.get("tmdb_key"):
+            store.set("tmdb_key", str(data["tmdb_key"]).strip())
+        try:
+            if type(number) is not int:
+                found = people.identify(name, role, owned_with(name, role, items), store.get("tmdb_key"))
+                if not found:
+                    raise ValueError(f"TMDB doesn't know anyone called {name}.")
+                number, name = found["person"], found["name"]
+            rows = charts.clean(people.works(number, role, items, store.get("tmdb_key")))
+        except importer.NeedKey:
+            return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
+        if not rows:
+            raise ValueError(f"TMDB has no known movies {'with' if role == 'actor' else 'directed by'} {name}.")
+        with write_lock:
+            who = f"{role} {number}"
+            old = next((c for c in store.charts(rows=True) if c["person"] == who), None)
+            if old:  # what you settled by hand stays
+                before = {r["tmdb"]: r for r in old["rows"]}
+                for r in rows:
+                    r.update({f: before[r["tmdb"]][f] for f in ("key", "no")} if r["tmdb"] in before else {})
+                store.chart_edit(old["id"], data=json.dumps(rows), at=int(time.time()))
+                chart = old["id"]
+            else:
+                folder = folder_of({"folder": people.ROLES[role][0]})
+                chart = store.chart_put(None, name, f"https://www.themoviedb.org/person/{number}", int(time.time()), False, None, rows, folder)
+                store.chart_edit(chart, person=who)
+                keep_folder(folder)
+            have = len({x["key"] for x in charts.check([{"id": chart, "rows": rows}], items)[chart] if x["key"]})
+        return jsonify(id=chart, name=old["name"] if old else name, updated=bool(old), count=len(rows), have=have)
+
     # --- importing lists ---------------------------------------------------
 
     def ordered(entries):
@@ -1377,7 +1462,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         folder = folder_of(data)
         link = charts.link(data.get("link")) or (f"https://www.themoviedb.org/list/{tmdb}" if tmdb else "")
         with write_lock:
-            everything = store.charts(rows=True)
+            everything = [c for c in store.charts(rows=True) if not c["person"]]
             old = next((c for c in everything if tmdb and c["tmdb"] == tmdb or c["link"] == link and importer.fold(c["name"]) == importer.fold(name) and c["at"] and (link or c["folder"] == folder)), None)
             if not old:  # the same list, imported before into another folder or without its address
                 marks = [saved._mark(r) for r in rows]
@@ -1433,7 +1518,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if data.get("charts") is not None:
             chosen = set(ints(data["charts"]))
         lean = data.get("lean") if data.get("lean") in charts.LEANS else "even"
-        used = [c for c in store.charts(rows=True) if chosen is None or c["id"] in chosen]
+        used = [c for c in store.charts(rows=True) if (not c["person"] if chosen is None else c["id"] in chosen)]
         return jsonify(charts=[{k: v for k, v in c.items() if k != "rows"} for c in used], titles=charts.combine(used, store.for_matching(), lean))
 
     # --- playlists and collections -----------------------------------------

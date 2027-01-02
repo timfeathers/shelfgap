@@ -163,6 +163,18 @@ You can also paste many lists in one go, such as the pages with the top 10 of ma
 Shelfgap sees where the count starts over or where a new heading of the same kind begins, and names each list after its
 heading. If it was one list after all, press **It's one list**.
 
+### Filmographies
+
+Under **Imported lists**, **Filmographies** has the directors and actors of your movies. Tick some and press **Make lists**. Shelfgap
+looks up what each of them made on TMDB and keeps a list per person, oldest first, with what you don't have yet. The lists go in
+a folder called Directors or Actors, and stay in Shelfgap until you press **Put in Plex**. Make one again later to add new movies to it.
+
+**Paste names** takes one name on each line, everything on a page that lists people, or an IMDb export, and shows who it found.
+Movies that aren't out yet are left out, and so are little-known ones and, for actors, uncredited parts and appearances as themselves. A
+little-known movie that you own is there. Plex only hands out the first few actors of each movie at once, so the numbers beside
+actors are lower than what you own. Their lists are complete. This needs the free TMDB key, and sends TMDB the names and the
+TMDB numbers of a few of your movies. Filmographies don't count in Most listed, because they have everything someone made and not only the best.
+
 ### Folders
 
 Keep playlists and collections together in folders. Press **New folder** under Playlists in the side panel, then **Add

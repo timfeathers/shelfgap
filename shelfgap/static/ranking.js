@@ -15,12 +15,12 @@ const chartFacts = (c) => [plural(c.count, "title"), c.ranked ? "in order" : "no
 
 function importTabs(here) {
   const tab = (id, text, go) => h("button", { "aria-pressed": String(here === id), onclick: go }, text);
-  return h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("import", "Import a list", () => showImport()), tab("sources", `Kept lists ${S.charts.length.toLocaleString()}`, () => { K.folder = null; showKept(); }), tab("ranking", "Most listed", () => { R.tab = "all"; showRanking(); })));
+  return h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("import", "Import a list", () => showImport()), tab("people", "Filmographies", () => showPeople()), tab("sources", `Kept lists ${S.charts.length.toLocaleString()}`, () => { K.folder = null; showKept(); }), tab("ranking", "Most listed", () => { R.tab = "all"; showRanking(); })));
 }
 function openTab(id) {
   S.view = { name: "import", tab: id }; S.target = null; document.body.classList.remove("show-side"); drawSide();
 }
-const importPage = (tab) => (tab === "sources" ? showKept() : tab === "ranking" ? showRanking() : showImport());
+const importPage = (tab) => (tab === "people" ? showPeople() : tab === "sources" ? showKept() : tab === "ranking" ? showRanking() : showImport());
 
 function editChart(c, then) {
   const name = h("input", { value: c.name, required: true, maxLength: 200 }), folder = folderPick(c.folder), link = h("input", { value: c.link, inputMode: "url", placeholder: "https://…" }), ranked = h("input", { type: "checkbox", checked: c.ranked }), error = h("p", { className: "error", role: "alert" });
@@ -47,7 +47,7 @@ let rankRows;
 async function showRanking() {
   openTab("ranking");
   if (R.folder !== null && !listsIn(R.folder).length) R.folder = null;
-  const ids = (R.folder === null ? S.charts : listsIn(R.folder)).filter((c) => !R.off.has(c.id)).map((c) => c.id), view = S.view;
+  const ids = (R.folder === null ? counting() : listsIn(R.folder)).filter((c) => !R.off.has(c.id)).map((c) => c.id), view = S.view;
   if (!ids.length) return $("main").replaceChildren(importTabs("ranking"), R.folder !== null ? scope() : "", h("div", { className: "empty" }, h("h1", {}, "Nothing to count yet"), h("p", {}, S.charts.length ? "All of these lists are left out here. To count one, tick it under Kept lists and press More." : "Import a few top lists first. Then you see here which movies and shows are on the most of them.")));
   $("main").replaceChildren(importTabs("ranking"), h("div", { className: "empty soft" }, "Loading…"));
   await attempt(async () => {
@@ -59,13 +59,15 @@ async function showRanking() {
 }
 /** Titles that only one list has, the ones it puts highest first. */
 const oddOnes = (d) => d.titles.filter((t) => t.places.length === 1).sort((a, b) => (a.places[0][1] || 9999) - (b.places[0][1] || 9999) || (b.rating || 0) - (a.rating || 0) || a.place - b.place);
+/** The kept lists that say what is good. A filmography has everything someone made, so it isn't one of them. */
+const counting = () => S.charts.filter((c) => !c.person);
 /** The kept lists that belong to a folder: those in it, and those that the playlists in it were made from. */
-const listsIn = (folder) => { const there = (byFolder(everyList()).find(([f]) => f === folder) || [, []])[1]; const ids = new Set(there.filter((l) => chartsOf(l).length < 3).map(listId)); return S.charts.filter((c) => c.folder === folder || c.lists.some((x) => ids.has(listId(x)))); };
+const listsIn = (folder) => { const there = (byFolder(everyList()).find(([f]) => f === folder) || [, []])[1]; const ids = new Set(there.filter((l) => chartsOf(l).length < 3).map(listId)); return counting().filter((c) => c.folder === folder || c.lists.some((x) => ids.has(listId(x)))); };
 const openRanking = (folder = null, tab = "all") => { Object.assign(R, { folder, tab, at: 0, q: "" }); return showRanking(); };
 /** What is counted, all lists or one folder. This is the first choice on the page. */
 function scope() {
   const all = folders().map((f) => [f, listsIn(f).length]).filter(([, n]) => n), go = (f) => { R.folder = f; R.at = 0; showRanking(); }, text = (f, n) => `${f === null ? "All lists" : `📁 ${f}`} ${n.toLocaleString()}`;
-  const choices = [[null, S.charts.length], ...all];
+  const choices = [[null, counting().length], ...all];
   return h("div", { className: "bar scope" }, h("h1", {}, R.tab === "next" ? "Watch next from" : R.tab === "odd" ? "On one list only in" : "Most listed in"),
     choices.length > 5 ? h("select", { "aria-label": "Which lists to count", onchange: (e) => go(choices[e.target.selectedIndex][0]) }, choices.map(([f, n]) => h("option", { selected: R.folder === f }, text(f, n))))
       : h("div", { className: "tabs" }, choices.map(([f, n]) => h("button", { "aria-pressed": String(R.folder === f), onclick: () => go(f) }, text(f, n)))));
@@ -92,7 +94,7 @@ function drawRanking() {
   const none = h("div", { className: "empty", hidden: true }, h("p", {}, "Nothing fits what you chose above."));
   const go = h("button", { className: "primary", onclick: () => listFromRanking(visible().slice(0, R.take || undefined), d, R.tab) });
   $("main").replaceChildren(importTabs("ranking"), scope(),
-    h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("all", `All ${d.titles.length.toLocaleString()}`), tab("next", `Watch next ${unseen.length.toLocaleString()}`), tab("odd", `On one list only ${oddOnes(d).length.toLocaleString()}`)), total < (R.folder === null ? S.charts.length : listsIn(R.folder).length) && h("span", { className: "soft" }, `${plural(total, "list")} counted, the others are left out`), h("button", { className: "quiet", onclick: howCounted }, "How is this counted?")),
+    h("div", { className: "bar" }, h("div", { className: "tabs" }, tab("all", `All ${d.titles.length.toLocaleString()}`), tab("next", `Watch next ${unseen.length.toLocaleString()}`), tab("odd", `On one list only ${oddOnes(d).length.toLocaleString()}`)), total < (R.folder === null ? counting().length : listsIn(R.folder).length) && h("span", { className: "soft" }, `${plural(total, "list")} counted, the others are left out`), h("button", { className: "quiet", onclick: howCounted }, "How is this counted?")),
     h("div", { className: "bar" }, h("input", { type: "search", value: R.q, placeholder: "Find a title", "aria-label": "Find a title", oninput: (e) => { R.q = e.target.value; redraw(); } }),
       !next && pick("have", "Which titles", [["", "All titles"], ["mine", "In your library"], ["not", "Not in your library"]], () => redraw()), !odd && pick("lean", "Order", Object.entries(LEAN), () => { R.at = 0; showRanking(); }), viewBar(() => rankRows)),
     ...(odd && total < 3 ? [h("div", { className: "bar soft" }, "This gets interesting with more lists. With only a few, most titles are on just one.")] : []), rankRows.el, none,
