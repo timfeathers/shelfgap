@@ -885,6 +885,18 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 listed[t["key"]] = len(t["places"])
         return jsonify(people=[[name, len(keys), sum(listed.get(k, 0) for k in keys)] for name, keys in filters().credited(role).items()])
 
+    @app.post("/api/people/search")
+    def search_people():
+        """Anyone on TMDB, also if you own nothing by them."""
+        data = body()
+        role, text = role_in(data), str(data.get("text") or "").strip()[:200]
+        if data.get("tmdb_key"):
+            store.set("tmdb_key", str(data["tmdb_key"]).strip())
+        try:
+            return jsonify(people=people.search(text, role, store.get("tmdb_key")) if text else [])
+        except importer.NeedKey:
+            return jsonify(need_key=True, refused=bool(store.get("tmdb_key")))
+
     @app.post("/api/people/names")
     def read_names():
         found, sure = people.names(str(body().get("text") or ""))

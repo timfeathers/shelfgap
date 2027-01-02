@@ -169,10 +169,13 @@ Under **Imported lists**, **Filmographies** has the directors and actors of your
 looks up what each of them made on TMDB and keeps a list per person, oldest first, with what you don't have yet. The lists go in
 a folder called Directors or Actors, and stay in Shelfgap until you press **Put in Plex**. Make one again later to add new movies to it.
 
+The search box finds the people of your library at once, and everyone else on TMDB a moment later. Press **Make a list** next to a
+name for just that one.
+
 **Paste names** takes one name on each line, everything on a page that lists people, or an IMDb export, and shows who it found.
 Movies that aren't out yet are left out, and so are little-known ones and, for actors, uncredited parts and appearances as themselves. A
 little-known movie that you own is there. Plex only hands out the first few actors of each movie at once, so the numbers beside
-actors are lower than what you own. Their lists are complete. This needs the free TMDB key, and sends TMDB the names and the
+actors are lower than what you own. Their lists are complete. This needs the free TMDB key, and sends TMDB the names, what you type in the search box and the
 TMDB numbers of a few of your movies. Filmographies don't count in Most listed, because they have everything someone made and not only the best.
 
 ### Folders

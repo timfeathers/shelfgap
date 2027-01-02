@@ -3,6 +3,7 @@
 ## 1.18.0
 
 - **Filmographies**, under Imported lists: choose directors or actors, and each gets a list of all their movies, oldest first, with what you don't have. The ones on most of your lists come first, or the ones you own the most of.
+- The search box there finds anyone on TMDB, also if you own nothing by them yet.
 - **Paste names** takes names from anywhere, such as a page with the best directors or an IMDb export, and shows who they are.
 - A director's or actor's page has a button for it too.
 - These lists go into the folders Directors and Actors, stay in Shelfgap until you press **Put in Plex**, and don't count in Most listed.

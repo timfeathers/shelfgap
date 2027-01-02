@@ -145,10 +145,21 @@ def _did(movie, name, role, key):
     return next((c for c in some if _same(c.get("name"), name) or _same(c.get("original_name"), name)), None)
 
 
+def _found(p, name=""):
+    return {"person": p["id"], "name": p.get("name") or name, "known": [t for t in (k.get("title") or k.get("name") for k in p.get("known_for") or []) if t][:3]}
+
+
+def search(text, role, key, most=12):
+    """People on TMDB whose name fits what was typed, those best known for this role first."""
+    some = tmdb_get("search/person", key, query=text).get("results", [])
+    some.sort(key=lambda p: (p.get("known_for_department") != ROLES[role][1], -(p.get("popularity") or 0)))
+    return [_found(p) for p in some[:most]]
+
+
 def identify(name, role, owned, key, imdb=None, strict=False):
     """Who is meant: {person, name, sure, known}, or None. strict is for text where a name may be anything."""
     def answer(p, sure):
-        return {"person": p["id"], "name": p.get("name") or name, "sure": sure, "known": [t for t in (k.get("title") or k.get("name") for k in p.get("known_for") or []) if t][:3]}
+        return {**_found(p, name), "sure": sure}
     if imdb:
         try:
             people = tmdb_get(f"find/{imdb}", key, external_source="imdb_id").get("person_results") or []

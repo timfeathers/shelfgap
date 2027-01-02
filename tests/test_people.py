@@ -133,3 +133,9 @@ def test_lists_of_people(tmp_path, more, monkeypatch):
     assert call("POST", "/api/people/find", {"role": "director", "sure": False, "names": [{"name": "Mara Voss"}, {"name": "Amber Harbor"}]})["people"][1] is None
     call("POST", "/api/people/list", {"role": "director", "name": "Nobody"}, 400)
     call("GET", "/api/people?role=grip", code=400)
+
+
+def test_search(more):
+    found = people.search("Mara Voss", "director", "k")
+    assert [p["person"] for p in found] == [4, 3] and found[0]["known"] == ["Amber Harbor"]
+    assert [p["person"] for p in people.search("Mara Voss", "actor", "k")] == [3, 4] and people.search("Nobody", "actor", "k") == []
