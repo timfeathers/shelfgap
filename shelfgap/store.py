@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS sources (kind TEXT, key INTEGER, tmdb INTEGER, at INT
 CREATE TABLE IF NOT EXISTS charts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, link TEXT, at INTEGER, ranked INTEGER, tmdb INTEGER, data TEXT, folder TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS placed (kind TEXT, key INTEGER, folder TEXT, PRIMARY KEY (kind, key));
 CREATE TABLE IF NOT EXISTS chart_use (kind TEXT, key INTEGER, chart INTEGER, PRIMARY KEY (kind, key, chart));
+CREATE TABLE IF NOT EXISTS resting (id INTEGER PRIMARY KEY AUTOINCREMENT, info TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS offers (mark TEXT, country TEXT, at INTEGER, data TEXT, PRIMARY KEY (mark, country));
 CREATE TABLE IF NOT EXISTS renames (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, state TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS fine (key INTEGER PRIMARY KEY);
@@ -404,6 +405,11 @@ class Store:
                     if hit:
                         names = ids.split(",")
                         db.execute(f"UPDATE {table} SET data=? WHERE {' AND '.join(n + '=?' for n in names)}", (json.dumps(rows), *(r[n] for n in names)))
+            for r in db.execute("SELECT id,data FROM resting").fetchall():
+                data = json.loads(r["data"])
+                if any(x["key"] in new for x in data["rows"]):
+                    rows = [{**x, "key": new.get(x["key"], x["key"])} for x in data["rows"]]
+                    db.execute("UPDATE resting SET data=? WHERE id=?", (json.dumps({**data, "rows": rows}), r["id"]))
         self.set("renamed", time.time())
 
     def fine(self):
@@ -421,6 +427,37 @@ class Store:
     def set_ignored(self, key, on):
         with self.db() as db:
             db.execute("INSERT OR IGNORE INTO ignored VALUES (?)" if on else "DELETE FROM ignored WHERE key=?", (key,))
+
+    # --- playlists and collections you took out of Plex ---
+    # Everywhere else their key is their id with a minus, so the folder, kept lists and missing titles stay with them.
+
+    def rest_add(self, info, data):
+        with self.db() as db:
+            return db.execute("INSERT INTO resting (info,data) VALUES (?,?)", (json.dumps(info), json.dumps(data))).lastrowid
+
+    def rest_all(self):
+        with self.db() as db:
+            return [{**json.loads(r["info"]), "key": -r["id"]} for r in db.execute("SELECT id,info FROM resting ORDER BY id")]
+
+    def rest_get(self, number):
+        """(info, data) of one, or None"""
+        with self.db() as db:
+            r = db.execute("SELECT * FROM resting WHERE id=?", (number,)).fetchone()
+        return ({**json.loads(r["info"]), "key": -r["id"]}, json.loads(r["data"])) if r else None
+
+    def rest_edit(self, number, info):
+        with self.db() as db:
+            db.execute("UPDATE resting SET info=? WHERE id=?", (json.dumps(info), number))
+
+    def rest_drop(self, number):
+        with self.db() as db:
+            db.execute("DELETE FROM resting WHERE id=?", (number,))
+
+    def rekey(self, kind, old, new):
+        """A list got another key, so everything that belongs to it follows."""
+        with self.db() as db:
+            for table in ("saved", "sources", "chart_use", "placed"):
+                db.execute(f"UPDATE OR REPLACE {table} SET key=? WHERE kind=? AND key=?", (new, kind, old))
 
     def trash_add(self, data):
         with self.db() as db:

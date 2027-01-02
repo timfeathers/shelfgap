@@ -170,12 +170,18 @@ lists**. Click a folder to see what is in it, to move lists or take them out, an
 or onto "Main list (no folder)" to take them out. Ctrl or Shift and a click choose several. A playlist made from
 a kept list starts in the folder of that list. Deleting a folder keeps its lists.
 
+### In Plex or not
+
+Every playlist and collection says whether it is in Plex. **Take out of Plex** removes it there, and Shelfgap keeps it with its
+titles, order, folder and poster. It stays in the side panel, marked "not in Plex", until you press **Put in Plex**. On a
+folder's page, tick several to do it with all of them at once. Smart lists have to stay in Plex, because Shelfgap can't bring back their filter.
+
 ### Kept lists and Most listed
 
 **Kept lists** has every list you imported as it was published, with its name, link and date. They stay in Shelfgap, in
-folders if you like, and don't fill up Plex. Tick the ones you want there and press **Make playlists in Plex**. Each
+folders if you like, and don't fill up Plex. Tick the ones you want there and press **Put in Plex**. Each
 folder has a short name, such as CC, that stands in front of its playlists, so they stay together and you can still read the
-rest below a poster. Press **Edit** at a folder to change it: you see the new names first, and can put the old ones back. **More** takes them out of Plex again.
+rest below a poster. Press **Edit** at a folder to change it: you see the new names first, and can put the old ones back. **Take out of Plex** removes the ones you tick, and the lists stay here.
 
 **Duplicate lists** in the Settings menu finds playlists and kept lists that you have twice. The newest copy is kept, and the
 others are ticked for you if their titles are mostly the same. You see them all before anything goes, and **Undo** or

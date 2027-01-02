@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const S = {
-  items: [], byKey: new Map(), sections: [], lists: [], tag: 0,
+  items: [], byKey: new Map(), sections: [], lists: [], resting: [], tag: 0,
   view: { name: "library" }, target: null, targetKeys: new Set(),
   picked: new Map(), lastPicked: null, open: null, libAt: 0, imported: null, saved: [], charts: [], folders: {}, placed: {},
   f: plainFilters(), person: null,
@@ -23,7 +23,7 @@ const plural = (n, one, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? 
 const fold = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const time = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
 const same = (a, b) => a && b && a.kind === b.kind && a.key === b.key;
-const path = (l) => `/api/lists/${l.kind}/${l.key}`;
+const path = (l) => l.key < 0 ? `/api/resting/${-l.key}` : `/api/lists/${l.kind}/${l.key}`;
 
 /** say: what to show while it runs, or false to show nothing. Without it, "Working…" shows if the user just did something. */
 async function api(url, method = "GET", data, say) {
@@ -225,7 +225,7 @@ function redraw() {
 async function loadLists() {
   const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   const [all, kept] = await Promise.all([api("/api/lists"), api("/api/saved"), loadCharts(), api("/api/recipes").then((r) => { Q.recipes = r.recipes; })]);
-  S.lists = all.lists.sort((a, b) => order.compare(a.title, b.title)); S.saved = kept.saved;
+  S.lists = all.lists.sort((a, b) => order.compare(a.title, b.title)); S.resting = all.resting.sort((a, b) => order.compare(a.title, b.title)); S.saved = kept.saved;
   drawSide();
 }
 function filtered() {
@@ -271,7 +271,7 @@ function sideGroups() {
   const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }), name = (a, b) => order.compare(a.title, b.title);
   const ready = (l) => savedFor(l)?.ready || 0;
   const sort = { name, changed: (a, b) => b.changed - a.changed || name(a, b), count: (a, b) => b.count - a.count || name(a, b), ready: (a, b) => ready(b) - ready(a) || name(a, b) }[$("side-sort").value] || name;
-  const all = [...S.lists].sort(sort), of = (f) => all.filter(f);
+  const all = everyList().sort(sort), of = (f) => all.filter(f);
   return [{ id: "pins", title: "Pinned", icon: "pin", lists: of((l) => l.pinned) },
     { id: "playlists", title: "Playlists", icon: "playlist", hue: 168, lists: of((l) => l.kind === "playlist") },
     ...S.sections.map((s) => { const l = { kind: "collection", section: s.id }; return { id: "c" + s.id, title: s.title, what: "Collections", icon: iconOf(l), hue: hue(l), lists: of((x) => x.kind === "collection" && x.section === s.id) }; })];
@@ -280,11 +280,11 @@ function drawSide() {
   const q = fold($("side-find").value), nav = $("lists"), top = nav.scrollTop, focus = nav.contains(document.activeElement) ? document.activeElement.dataset.f : null;
   const groups = sideGroups(), full = groups.filter((g) => g.lists.length || g.id === "playlists"), empty = groups.filter((g) => !g.lists.length && g.id[0] === "c");
   const head = (id, open, ...kids) => h("button", { className: "fold", "aria-expanded": String(open), "data-f": id, disabled: !!q, onclick: () => { setFolded(id, open); drawSide(); } }, h("span", { className: "chev", "aria-hidden": "true" }), ...kids);
-  const row = (l, g, folder) => h("div", { className: "list" + (same(l, S.view) ? " here" : "") + (folder ? " deep" : "") + (picks.has(listId(l)) ? " chosen" : ""), style: `--h:${hue(l)}`, "data-drag": listId(l), "data-drop": q || g.id === "pins" ? null : folder || "" },
-    h("button", { className: "open", title: l.title, "aria-current": same(l, S.view) ? "page" : null, "data-f": `${g.id}/${l.kind}/${l.key}`, onclick: (e) => sideClick(e, l) },
+  const row = (l, g, folder) => h("div", { className: "list" + (same(l, S.view) ? " here" : "") + (folder ? " deep" : "") + (picks.has(listId(l)) ? " chosen" : "") + (away(l) ? " away" : ""), style: `--h:${hue(l)}`, "data-drag": listId(l), "data-drop": q || g.id === "pins" ? null : folder || "" },
+    h("button", { className: "open", title: away(l) ? `${l.title}, not in Plex` : l.title, "aria-current": same(l, S.view) ? "page" : null, "data-f": `${g.id}/${l.kind}/${l.key}`, onclick: (e) => sideClick(e, l) },
       g.id === "pins" && icon(iconOf(l)), h("span", { className: "name" }, inFolder(l, folder)),
-      savedFor(l)?.ready > 0 && h("span", { className: "badge", title: "Missing titles that are now in your library" }, `${savedFor(l).ready} to add`), h("span", { className: "n" }, l.smart ? "smart" : l.count.toLocaleString())),
-    h("button", { className: "pin", "aria-pressed": String(l.pinned), "aria-label": `${l.pinned ? "Unpin" : "Pin"} ${l.title}`, title: l.pinned ? "Unpin" : "Pin to the top", "data-f": `${g.id}/pin/${l.kind}/${l.key}`,
+      !away(l) && savedFor(l)?.ready > 0 && h("span", { className: "badge", title: "Missing titles that are now in your library" }, `${savedFor(l).ready} to add`), h("span", { className: "n" }, away(l) ? "not in Plex" : l.smart ? "smart" : l.count.toLocaleString())),
+    !away(l) && h("button", { className: "pin", "aria-pressed": String(l.pinned), "aria-label": `${l.pinned ? "Unpin" : "Pin"} ${l.title}`, title: l.pinned ? "Unpin" : "Pin to the top", "data-f": `${g.id}/pin/${l.kind}/${l.key}`,
       onclick: () => attempt(async () => { await api(path(l) + "/pin", "POST", { pinned: !l.pinned }); l.pinned = !l.pinned; drawSide(); }) }, icon("pin")));
   // Lists made from kept lists in a folder stand behind one line with its name.
   const shelf = (g, lists) => (q || g.id === "pins" ? lists.map((l) => row(l, g)) : sorted([...byFolder(lists), ...(g.id === "playlists" ? bareFolders() : [])]).flatMap(([f, some]) => {
@@ -544,7 +544,7 @@ async function openList(l, keepScroll, tab = "in") {
       if (S.view === view) { showLibrary(); await loadLists(); }
       throw e;
     }
-    if (savedFor(l)) kept = await api(`/api/saved/${l.kind}/${l.key}`).catch(() => null);
+    if (savedFor(l) && !away(l)) kept = await api(`/api/saved/${l.kind}/${l.key}`).catch(() => null);
     if (S.view !== view) return;
     S.open = data; S.kept = kept; S.tab = kept ? tab : "in";
     const side = S.lists.find((x) => same(x, data));
@@ -553,7 +553,7 @@ async function openList(l, keepScroll, tab = "in") {
   });
 }
 function drawList(top) {
-  const l = S.open, picked = new Set();
+  const l = S.open, picked = new Set(), fixed = l.smart || away(l);
   const minutes = l.items.reduce((t, i) => t + i.minutes, 0);
   const kind = l.kind === "playlist" ? "Playlist" : `Collection in ${S.sections.find((s) => s.id === l.section)?.title || "Plex"}`;
   const act = h("div", { className: "bar picked", style: "display:none" });
@@ -565,17 +565,17 @@ function drawList(top) {
   };
   let dragged = null;
   listRows = new Rows((i, index) => {
-    const row = h("div", { className: "row" + (picked.has(i.entry) ? " on" : ""), draggable: !l.smart, "data-more": i.key },
-      !l.smart && h("label", {}, h("input", { type: "checkbox", checked: picked.has(i.entry), "aria-label": `Select ${i.title}`, "data-f": "c" + i.entry, onchange: (e) => { e.target.checked ? picked.add(i.entry) : picked.delete(i.entry); listRows.paint(); drawAct(); } })),
-      l.smart ? h("span", { className: "num", style: "width:36px" }, index + 1)
+    const row = h("div", { className: "row" + (picked.has(i.entry) ? " on" : ""), draggable: !fixed, "data-more": i.key },
+      !fixed && h("label", {}, h("input", { type: "checkbox", checked: picked.has(i.entry), "aria-label": `Select ${i.title}`, "data-f": "c" + i.entry, onchange: (e) => { e.target.checked ? picked.add(i.entry) : picked.delete(i.entry); listRows.paint(); drawAct(); } })),
+      fixed ? h("span", { className: "num", style: "width:36px" }, index + 1)
         : h("input", { className: "pos", inputMode: "numeric", value: index + 1, "aria-label": `Position of ${i.title}`, title: "Type a new position", onfocus: (e) => e.target.select(),
           onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = index + 1; e.target.blur(); } },
           onchange: (e) => { const n = parseInt(e.target.value, 10); if (n > 0) moveRow(index, Math.min(n, l.items.length) - 1); else e.target.value = index + 1; } }),
       poster(i.key),
       h("div", { className: "what" }, opener(i.key, i.title), h("div", { className: "s" }, [i.sub, i.year].filter(Boolean).join(" · "))),
       h("span", { className: "num" }, i.episodes ? plural(i.episodes, "episode") : i.minutes ? time(i.minutes) : ""),
-      !l.smart && h("button", { className: "icon", "aria-label": `Remove ${i.title}`, title: "Remove from list", onclick: () => removeRows([i.entry]) }, "✕"));
-    if (!l.smart) {
+      !fixed && h("button", { className: "icon", "aria-label": `Remove ${i.title}`, title: "Remove from list", onclick: () => removeRows([i.entry]) }, "✕"));
+    if (!fixed) {
       const after = (e) => { const b = row.getBoundingClientRect(); return asCards() ? e.clientX > b.left + b.width / 2 : e.clientY > b.top + b.height / 2; };
       row.addEventListener("dragstart", (e) => { dragged = index; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", i.title); });
       row.addEventListener("dragover", (e) => { if (dragged == null) return; e.preventDefault(); row.classList.toggle("end", after(e)); row.classList.toggle("over", !after(e)); });
@@ -592,19 +592,20 @@ function drawList(top) {
   });
   $("main").replaceChildren(h("div", { className: "bar" },
     h("div", { className: "info", style: `--h:${hue(l)}` }, h("h1", {}, icon(iconOf(l)), l.title),
-      h("p", { className: "soft" }, [kind, plural(l.items.length, l.kind === "playlist" ? "video" : "title"), minutes && l.kind === "playlist" && time(minutes)].filter(Boolean).join(" · ")),
+      h("p", { className: "soft" }, plexMark(l), [kind, plural(l.items.length, l.kind === "playlist" ? "video" : "title"), minutes && l.kind === "playlist" && time(minutes)].filter(Boolean).join(" · ")),
       l.summary && h("p", { className: "about" }, l.summary),
-      planLine(l),
+      away(l) ? h("p", { className: "soft" }, `Shelfgap keeps this list${savedFor(l)?.total > savedFor(l)?.have ? `, and the ${plural(savedFor(l).total - savedFor(l).have, "title")} it is missing` : ""}. To change its titles, put it in Plex first.`) : planLine(l),
       chartsOf(l).length > 0 && h("p", {}, h("button", { className: "link", onclick: () => listSources(l) }, chartsOf(l).length === 1 ? `Source: ${chartsOf(l)[0].name}` : `${chartsOf(l).length} sources: ${names(chartsOf(l).map((c) => c.name), 3)}`)),
       !l.summary && !l.smart && h("p", {}, h("button", { className: "link soft", onclick: () => editList(l) }, "Add a description")),
       l.smart && h("p", { className: "soft" }, "Plex fills this smart list from a filter, so you can rename or delete it here but not change its titles.")),
-    !l.smart && l.kind === "collection" && h("select", { "aria-label": "Order", onchange: (e) => attempt(async () => { await api(path(l), "PATCH", { sort: +e.target.value }); await openList(l); }) },
+    !fixed && l.kind === "collection" && h("select", { "aria-label": "Order", onchange: (e) => attempt(async () => { await api(path(l), "PATCH", { sort: +e.target.value }); await openList(l); }) },
       ...[[0, "By release date"], [1, "By title"], [2, "My own order"]].map(([v, t]) => h("option", { value: v, selected: l.sort === v }, t))),
-    !l.smart && h("button", { className: "primary", onclick: () => addMode(l) }, "Add titles"),
+    !fixed && h("button", { className: "primary", onclick: () => addMode(l) }, "Add titles"),
+    plexButton(l),
     h("button", { onclick: () => editList(l) }, "Edit"),
     h("button", { className: "danger", onclick: () => deleteList(l) }, "Delete")),
   ...(S.kept ? [listTabs(l)] : l.items.length ? [h("div", { className: "bar tools" }, viewBar(() => listRows))] : []),
-  S.tab === "missing" ? stillMissing(l) : l.items.length ? listRows.el : h("div", { className: "empty" }, h("h1", {}, "Nothing in this list yet"), h("p", {}, "Use Add titles to search your library and add as you go.")), act);
+  S.tab === "missing" ? stillMissing(l) : l.items.length ? listRows.el : h("div", { className: "empty" }, h("h1", {}, "Nothing in this list yet"), h("p", {}, fixed ? "It was empty when you took it out of Plex." : "Use Add titles to search your library and add as you go.")), act);
   if (S.tab === "missing") missRows.set(missRows.data, 0);
   else if (l.items.length) listRows.set(l.items, top);
 }
@@ -694,14 +695,14 @@ function editList(l, credit) {
   if (credit) addSources();
   dialog(h("form", { onsubmit: async (e) => {
     e.preventDefault();
-    try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); const there = S.lists.find((x) => same(x, l)); if (there) there.title = title.value.trim(); drawSide(); if (folderNamed(folder.value) !== was) await place([[folderNamed(folder.value), [l]]]); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
-  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Folder", folder), h("label", { className: "field" }, "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
+    try { await holding(async () => { await api(path(l), "PATCH", { title: title.value, summary: summary.value }, "Saving…"); const there = everyList().find((x) => same(x, l)); if (there) there.title = title.value.trim(); drawSide(); if (folderNamed(folder.value) !== was) await place([[folderNamed(folder.value), [l]]]); closeDialog(); await loadLists(); await openList(l); }); } catch (err) { error.textContent = err.message; }
+  } }, h("h2", {}, `Edit ${l.kind}`), h("label", { className: "field" }, "Name", title), h("label", { className: "field" }, "Folder", folder), h("label", { className: "field" }, away(l) ? "Description" : "Description. Plex shows it too.", summary), sources && h("p", { style: "margin:0" }, h("button", { type: "button", onclick: addSources }, "Add the sources to it")), error,
   h("div", { className: "buttons" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { className: "primary" }, "Save"))));
   title.focus();
 }
 async function deleteList(l) {
   const text = l.smart ? "This is a smart list. Shelfgap can't bring its filter back, so this can't be undone. Your movies and shows stay in Plex."
-    : "Your movies and shows stay in Plex. You can bring the list back from Recently deleted, but not a custom poster.";
+    : away(l) ? "It goes to Recently deleted, so you can bring it back." : "It goes from Plex and from Shelfgap. Your movies and shows stay. You can bring the list back from Recently deleted, but not a custom poster. To keep the list here, use Take out of Plex instead.";
   if (!(await ask(`Delete ${l.title}?`, text, "Delete", true))) return;
   await attempt(async () => {
     const { undo } = await api(path(l), "DELETE", undefined, `Deleting ${l.title}…`);
@@ -797,7 +798,7 @@ function showImport() {
 function savedLists() {
   if (!S.saved.length) return h("p", { className: "soft" }, "Shelfgap keeps the titles you're missing from each list you import, so you can come back and add them later.");
   const one = (s) => {
-    const l = S.lists.find((x) => same(x, s)), miss = s.total - s.have;
+    const l = everyList().find((x) => same(x, s)), miss = s.total - s.have;
     return h("div", { className: "kept" }, h("div", { className: "what" }, h("div", { className: "t" }, l ? l.title : s.name),
       h("div", { className: "s" }, l ? `You have ${s.have.toLocaleString()} of ${s.total.toLocaleString()}${s.ready ? `, and ${s.ready.toLocaleString()} more turned up` : ""}` : "This list was deleted outside Shelfgap")),
     l ? h("button", { type: "button", onclick: () => openList(l, false, miss ? "missing" : "in") }, miss ? `See ${miss.toLocaleString()} missing` : "Open")

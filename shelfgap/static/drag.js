@@ -4,7 +4,7 @@
 const DG = { from: null, lists: null, x: 0, y: 0, ghost: null, spots: null, over: null, timer: 0 };
 const picks = new Set(); // what you chose in the side panel with Ctrl or Shift, by id
 let pickedLast = null;
-const listById = (id) => S.lists.find((l) => listId(l) === id);
+const listById = (id) => everyList().find((l) => listId(l) === id);
 /** A click on a list in the side panel. Ctrl adds it to the chosen ones, Shift adds all up to it. */
 function sideClick(e, l) {
   const id = listId(l);

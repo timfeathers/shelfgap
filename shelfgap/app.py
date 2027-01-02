@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 
+import requests
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, session
 
 from . import episodes as eps
@@ -1316,6 +1317,8 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 raise ValueError(f"You have none of the titles on {c['name']} yet.")
             there = {x["key"]: x for x in plex().playlists()}
             linked = next((x["key"] for x in c["lists"] if x["kind"] == "playlist" and x["key"] in there), None)
+            if not linked and any(x["kind"] == "playlist" and x["key"] < 0 for x in c["lists"]):
+                raise ValueError(f"The list made from {c['name']} is out of Plex. Put that one back instead.")
             if linked:  # made from another window meanwhile
                 return jsonify(key=linked, titles=there[linked]["count"], already=True)
             fits, _ = usable("playlist", keys)
@@ -1438,7 +1441,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
     @app.get("/api/lists")
     def lists():
         pins = read_pins()
-        return jsonify(lists=[{**x, "pinned": [x["kind"], x["key"]] in pins} for x in plex().lists()])
+        return jsonify(lists=[{**x, "pinned": [x["kind"], x["key"]] in pins} for x in plex().lists()], resting=[{**x, "pinned": False} for x in store.rest_all()])
 
     def read_pins():
         return json.loads(store.get("pins", "[]"))
@@ -1534,6 +1537,113 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         store.saved_drop(kind, key)
         set_pin(kind, key, False)
         return undo
+
+    # --- lists that you take out of Plex and put back ----------------------
+
+    @app.post("/api/lists/<kind>/<int:key>/rest")
+    def rest(kind, key):
+        """Take a list out of Plex. Shelfgap keeps it, with its titles, folder and looks."""
+        check_kind(kind)
+        with write_lock:
+            just_made["what"] = None
+            meta = plex().meta(kind, key)
+            if meta["smart"]:
+                raise ValueError(f"Plex fills “{meta['title']}” from a filter that Shelfgap can't bring back, so it has to stay in Plex.")
+            rows = plex().rows(kind, key)
+            try:
+                looks = plex().looks(kind, key)
+            except (PlexError, requests.RequestException):
+                raise PlexError("Plex didn't give the poster of this list, so it stays where it is. Try again.")
+            info = {**{k: v for k, v in meta.items() if k != "key"}, "count": len(rows), "changed": int(time.time())}
+            number = store.rest_add(info, {"rows": rows, "looks": looks, "pinned": [kind, key] in read_pins(), "recipes": [r["id"] for r in recipes() if r.get("list") == key and kind == "playlist"]})
+            try:
+                plex().delete(kind, key)
+            except PlexError as e:
+                try:
+                    plex().meta(kind, key)
+                    store.rest_drop(number)
+                    raise e
+                except PlexError as now:
+                    if now is e or "no longer exists" not in str(now):  # if nobody can tell whether it is gone, the copy here stays
+                        raise e
+            follow_list(kind, key, -number)
+            set_pin(kind, key, False)
+        return jsonify(list={**info, "key": -number, "pinned": False})
+
+    def follow_list(kind, old, new):
+        store.rekey(kind, old, new)
+        if kind == "playlist" and any(r.get("list") == old for r in recipes()):
+            store.set("recipes", json.dumps([{**r, "list": new} if r.get("list") == old else r for r in recipes()]))
+
+    def resting(number):
+        found = store.rest_get(number)
+        if not found:
+            raise ValueError("That list isn't here any more. Reload the page.")
+        return found
+
+    @app.get("/api/resting/<int:number>")
+    def show_resting(number):
+        info, data = resting(number)
+        return jsonify(**info, items=[{**r, "entry": n} for n, r in enumerate(data["rows"])])
+
+    @app.patch("/api/resting/<int:number>")
+    def edit_resting(number):
+        with write_lock:
+            info, data = resting(number)[0], body()
+            store.rest_edit(number, {**info, "title": title_of(data) if "title" in data else info["title"], "summary": str(data.get("summary", info["summary"]))})
+        return jsonify(ok=True)
+
+    @app.delete("/api/resting/<int:number>")
+    def delete_resting(number):
+        with write_lock:
+            info, data = resting(number)
+            kind, key = info["kind"], -number
+            old = store.saved_get(kind, key)
+            undo = store.trash_add({**info, "items": [r["key"] for r in data["rows"]], "resting": [info, data], "folder": store.placed().get((kind, key)),
+                                    "charts": [c["id"] for c in store.charts() if {"kind": kind, "key": key} in c["lists"]],
+                                    "saved": old and {"name": old["name"], "rows": old["rows"], "source": store.sources().get((kind, key))}})
+            store.saved_drop(kind, key)
+            store.rest_drop(number)
+        return jsonify(undo=undo)
+
+    @app.post("/api/resting/<int:number>/back")
+    def put_back(number):
+        """Put a list in Plex again, as it was."""
+        with write_lock:
+            info, data = resting(number)
+            kind, section, title = info["kind"], info.get("section"), info["title"]
+            if kind == "collection" and plex().name_taken(section, title) or kind == "playlist" and any(fronts.fold(x["title"]) == fronts.fold(title) for x in plex().playlists()):
+                raise ValueError(f"Plex has a {kind} called {title} already. Give this one another name with Edit first.")
+            there = set(plex().existing([r["key"] for r in data["rows"]]))
+            # Plex may have read a library anew since, and then a movie or show has another key.
+            now = {}
+            for i in store.for_matching():
+                now.setdefault((i["type"], fronts.fold(i["title"]), i["year"], i["section"] if kind == "collection" else None), []).append(i["key"])
+            keys = []
+            for r in data["rows"]:
+                same = now.get((r["type"], fronts.fold(r["title"]), r["year"], section), [])
+                keys.append(r["key"] if r["key"] in there else same[0] if len(same) == 1 else None)
+            missing, keys = keys.count(None), list(dict.fromkeys(k for k in keys if k))
+            if data["rows"] and not keys:
+                raise ValueError("None of its titles are in your library any more.")
+            key = plex().create(kind, title, keys, section, info.get("subtype"))
+            follow_list(kind, -number, key)
+            store.rest_drop(number)
+            if data["pinned"]:
+                set_pin(kind, key, True)
+            whole = True
+            try:
+                if info["summary"]:
+                    plex().edit(kind, key, summary=info["summary"])
+                plex().looks_back(kind, key, data["looks"])
+                if info.get("sort") == 2:
+                    plex().keep_order(key, keys)
+                elif info.get("sort"):
+                    plex().set_sort(key, info["sort"])
+            except (PlexError, requests.RequestException):
+                app.logger.exception("A list came back to Plex without all of its looks")
+                whole = False
+            return jsonify(list={**plex().meta(kind, key), "pinned": data["pinned"]}, missing=missing, whole=whole)
 
     # --- lists that you have twice -----------------------------------------
 
@@ -1679,7 +1789,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         if not store.count():
             return
         for r in recipes():
-            if r.get("plan") and r.get("list") and r.get("next", 0) <= now:
+            if r.get("plan") and (r.get("list") or 0) > 0 and r.get("next", 0) <= now:  # below 0 it is out of Plex for now
                 change = run_recipe(r, now)
                 with write_lock:
                     store.set("recipes", json.dumps([{**x, **change} if x["id"] == r["id"] and x.get("plan") == r["plan"] else x for x in recipes()]))
@@ -1735,6 +1845,17 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
         return jsonify(trash=[{"id": t["id"], "deleted": t["deleted"], "kind": t["kind"],
                                "title": t["title"], "count": len(t["items"])} for t in store.trash_all()])
 
+    def belongs(kind, key, old):
+        """Give a list that came back its missing titles, its kept lists and its folder."""
+        if old.get("saved"):
+            store.saved_put(kind, key, old["saved"]["name"], old.get("section"), old["saved"]["rows"])
+            if old["saved"].get("source"):
+                store.set_source(kind, key, *(old["saved"]["source"][f] for f in ("tmdb", "at", "news")))
+        for number in {c["id"] for c in store.charts()} & set(old.get("charts") or []):
+            store.chart_use(number, kind, key)
+        if old.get("folder") is not None:
+            store.place(kind, key, folder_of(old))
+
     @app.post("/api/trash/<int:trash_id>/restore")
     def restore(trash_id):
         with write_lock:
@@ -1745,8 +1866,13 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
                 key = store.chart_put(None, old["title"], old["link"], old["at"], old["ranked"], old["tmdb"], old["items"], old["folder"])
                 store.trash_drop(trash_id)
                 return jsonify(kind="kept", key=key, missing=0)
-            keys = plex().existing(old["items"])
             kind = old["kind"]
+            if old.get("resting"):
+                key = -store.rest_add(*old["resting"])
+                store.trash_drop(trash_id)
+                belongs(kind, key, old)
+                return jsonify(kind=kind, key=key, missing=0)
+            keys = plex().existing(old["items"])
             title = old["title"]
             while kind == "collection" and plex().name_taken(old["section"], title):
                 title += " (restored)"
@@ -1754,14 +1880,7 @@ def create_app(data=None, url=None, token=None, password=None, sync_hours=None):
             store.trash_drop(trash_id)
             if old.get("pinned"):
                 set_pin(kind, key, True)
-            if old.get("saved"):
-                store.saved_put(kind, key, old["saved"]["name"], old.get("section"), old["saved"]["rows"])
-                if old["saved"].get("source"):
-                    store.set_source(kind, key, *(old["saved"]["source"][f] for f in ("tmdb", "at", "news")))
-            for number in {c["id"] for c in store.charts()} & set(old.get("charts") or []):
-                store.chart_use(number, kind, key)
-            if old.get("folder") is not None:
-                store.place(kind, key, folder_of(old))
+            belongs(kind, key, old)
             if old["summary"]:
                 plex().edit(kind, key, summary=old["summary"])
             if old.get("sort") == 2:

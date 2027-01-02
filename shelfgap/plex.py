@@ -14,7 +14,7 @@ from plexapi.utils import joinArgs
 
 CHUNK = 100   # titles per write request, which keeps the URL short
 PAGE = 120    # titles per read request; Plex warns that it will refuse more
-TYPES = {"movie": 1, "show": 2, "season": 3, "episode": 4}
+TYPES = {"movie": 1, "show": 2, "season": 3, "episode": 4, "collection": 18}
 
 
 class PlexError(Exception):
@@ -310,9 +310,7 @@ class Plex:
         if kept["prefs"]:
             self.call(f"/library/metadata/{int(key)}/prefs", "put", **kept["prefs"])
         for f, picture in kept["pictures"].items():
-            r = self.server._session.post(self.server.url(f"/library/metadata/{int(key)}/{self.PICTURES[f]}"), headers=self.server._headers(), data=base64.b64decode(picture), timeout=60)
-            if not r.ok:
-                raise PlexError("Plex refused a picture.")
+            self.picture(f"/library/metadata/{int(key)}/{self.PICTURES[f]}", picture)
         if deep:
             for c in kept["lists"]:
                 now = {r["key"] for r in self.rows("collection", c["key"])}
@@ -325,6 +323,29 @@ class Plex:
                 old = kept["seasons"].get(s.get("index"))
                 if old and any(old[k] for k in ("words", "tags", "prefs", "pictures", "stars")):
                     self.bring_back(s.get("ratingKey"), old, False)
+
+    def looks(self, kind, key):
+        """What was set by hand on a playlist or collection, such as its poster, for looks_back."""
+        if kind == "collection":
+            kept = self.keep(key, False)
+            return {**kept, "words": {k: v for k, v in kept["words"].items() if k not in ("title", "summary")}}
+        el, out = self.call(f"/playlists/{int(key)}")[0], {"pictures": {}}
+        if el.get("thumb"):  # without one, Plex makes a picture of what is in it
+            r = self.server._session.get(self.server.url(el.get("thumb")), headers=self.server._headers(), timeout=30)
+            if r.ok:
+                out["pictures"]["thumb"] = base64.b64encode(r.content).decode()
+        return out
+
+    def looks_back(self, kind, key, kept):
+        if kind == "collection":
+            self.bring_back(key, {**kept, "section": self.meta(kind, key)["section"]}, False)
+        elif kept["pictures"]:
+            self.picture(f"/library/metadata/{int(key)}/posters", kept["pictures"]["thumb"])
+
+    def picture(self, path, picture):
+        r = self.server._session.post(self.server.url(path), headers=self.server._headers(), data=base64.b64decode(picture), timeout=60)
+        if not r.ok:
+            raise PlexError("Plex refused a picture.")
 
     def folders(self):
         """Where each library lives, as [(title, [folders])]."""

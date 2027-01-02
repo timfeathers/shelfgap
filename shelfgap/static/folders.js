@@ -1,6 +1,6 @@
 "use strict";
 // Folders for playlists, collections and kept lists.
-const F = { folder: null, q: "", picked: new Set() };
+const F = { folder: null, q: "", show: "", picked: new Set() };
 const folders = () => Object.keys(S.folders).sort((a, b) => order.compare(a, b));
 /** The folder you put it in, or else that of the kept list it was made from. */
 const folderFor = (l) => S.placed[listId(l)] ?? madeFrom().get(listId(l)) ?? "";
@@ -19,7 +19,7 @@ function byFolder(lists) {
 }
 const sorted = (groups) => groups.sort(([a], [b]) => !a - !b || order.compare(a, b));
 /** Folders without a playlist or collection, as byFolder gives them. */
-const bareFolders = () => { const used = new Set(byFolder(S.lists).map(([f]) => f)); return folders().filter((f) => !used.has(f)).map((f) => [f, []]); };
+const bareFolders = () => { const used = new Set(byFolder(everyList()).map(([f]) => f)); return folders().filter((f) => !used.has(f)).map((f) => [f, []]); };
 const listId = (l) => `${l.kind}/${l.key}`;
 
 const whatIs = (l) => (l.kind === "playlist" ? "Playlist" : `Collection in ${S.sections.find((s) => s.id === l.section)?.title || "a library"}`);
@@ -29,22 +29,23 @@ const sizeOf = (l) => (l.smart ? "smart" : plural(l.count, l.kind === "playlist"
 let folderRows;
 function showFolder(folder, at = 0) {
   if (!S.folders[folder]) return showLibrary();
-  if (F.folder !== folder) Object.assign(F, { folder, q: "" });
+  if (F.folder !== folder) Object.assign(F, { folder, q: "", show: "" });
   S.view = { name: "folder" }; S.target = null; document.body.classList.remove("show-side");
   drawSide();
-  const all = (byFolder(S.lists).find(([f]) => f === folder) || [, []])[1], keeps = S.charts.filter((c) => c.folder === folder).length;
+  const all = (byFolder(everyList()).find(([f]) => f === folder) || [, []])[1], keeps = S.charts.filter((c) => c.folder === folder).length;
   F.picked = new Set([...F.picked].filter((id) => all.some((l) => listId(l) === id)));
-  const visible = () => { const q = fold(F.q); return all.filter((l) => !q || (" " + fold(l.title)).includes(" " + q)); }, chosen = () => all.filter((l) => F.picked.has(listId(l)));
+  const visible = () => { const q = fold(F.q); return all.filter((l) => (!F.show || away(l) === (F.show === "not")) && (!q || (" " + fold(l.title)).includes(" " + q))); }, chosen = () => all.filter((l) => F.picked.has(listId(l)));
   const tick = (list, on) => { for (const l of list) on ? F.picked.add(listId(l)) : F.picked.delete(listId(l)); rows.paint(); say(); };
   const rows = folderRows = new Rows((x) => h("div", { "data-drag": listId(x), className: "row" + (F.picked.has(listId(x)) ? " on" : "") }, h("label", {}, h("input", { type: "checkbox", checked: F.picked.has(listId(x)), "aria-label": `Choose ${x.title}`, "data-f": "c" + listId(x), onchange: (e) => tick([x], e.target.checked) })),
-    h("div", { className: "what" }, h("button", { className: "t", "data-f": "k" + listId(x), onclick: () => openList(x) }, x.title), h("div", { className: "s" }, `${whatIs(x)} · ${sizeOf(x)}`))), { plain: true });
+    h("div", { className: "what" }, h("button", { className: "t", "data-f": "k" + listId(x), onclick: () => openList(x) }, x.title), h("div", { className: "s" }, plexMark(x), `${whatIs(x)} · ${sizeOf(x)}`))), { plain: true });
   const note = h("span", { className: "grow soft" }), out = h("button", { onclick: () => putIn(chosen(), "") }, "Move to main list"), move = h("button", { onclick: () => moveLists(chosen()) }, "Move…");
-  const say = () => { const n = chosen().length; note.textContent = n ? `${plural(n, "list")} chosen` : ""; move.disabled = out.disabled = !n; };
+  const into = h("button", { onclick: () => attempt(() => setInPlex(chosen(), true)) }, "Put in Plex"), from = h("button", { title: "Shelfgap keeps the lists, so you can put them back later", onclick: () => attempt(() => setInPlex(chosen(), false)) }, "Take out of Plex");
+  const say = () => { const n = chosen().length; note.textContent = n ? `${plural(n, "list")} chosen` : ""; move.disabled = out.disabled = !n; into.hidden = !chosen().some(away); from.hidden = !chosen().some((l) => !away(l) && !l.smart); };
   const add = () => h("button", { className: "primary", onclick: () => addLists(folder) }, "Add lists"), none = h("div", { className: "empty", hidden: true });
-  const draw = (n = 0) => { const data = visible(); rows.el.hidden = !data.length; none.hidden = data.length > 0; none.replaceChildren(...(all.length ? [h("p", {}, "No list here has that in its name.")] : [h("h1", {}, "This folder is empty"), h("p", {}, "Add the playlists and collections you want to keep together."), add()])); rows.set(data, n); };
+  const draw = (n = 0) => { const data = visible(); rows.el.hidden = !data.length; none.hidden = data.length > 0; none.replaceChildren(...(all.length ? [h("p", {}, F.show ? "Nothing fits what you chose above." : "No list here has that in its name.")] : [h("h1", {}, "This folder is empty"), h("p", {}, "Add the playlists and collections you want to keep together."), add()])); rows.set(data, n); };
   $("main").replaceChildren(h("div", { className: "bar" }, h("div", { className: "info" }, h("h1", {}, `📁 ${folder}`), h("p", { className: "soft" }, plural(all.length, "list"), keeps > 0 && " · ", keeps > 0 && h("button", { className: "link", onclick: () => { Object.assign(K, { folder, q: "", show: "" }); showKept(); } }, plural(keeps, "kept list")))),
-    all.length > 8 && h("input", { type: "search", value: F.q, placeholder: "Find a list", "aria-label": "Find a list in this folder", oninput: (e) => { F.q = e.target.value; draw(); } }), all.length > 0 && add(), listsIn(folder).length > 1 && h("button", { title: "The titles that are on the most lists in this folder", onclick: () => openRanking(folder) }, "Most listed"), h("button", { onclick: () => editFolder(folder) }, "Edit folder")),
-  rows.el, none, h("div", { className: "bar picked", hidden: !all.length }, h("button", { onclick: () => tick(visible(), true) }, "Select all"), h("button", { onclick: () => { F.picked.clear(); tick([], false); } }, "Select none"), note, out, move));
+    all.length > 8 && h("input", { type: "search", value: F.q, placeholder: "Find a list", "aria-label": "Find a list in this folder", oninput: (e) => { F.q = e.target.value; draw(); } }), all.some(away) && h("select", { "aria-label": "Which lists", onchange: (e) => { F.show = e.target.value; draw(); } }, [["", "All lists"], ["plex", "In Plex"], ["not", "Not in Plex"]].map(([v, t]) => h("option", { value: v, selected: F.show === v }, t))), all.length > 0 && add(), listsIn(folder).length > 1 && h("button", { title: "The titles that are on the most lists in this folder", onclick: () => openRanking(folder) }, "Most listed"), h("button", { onclick: () => editFolder(folder) }, "Edit folder")),
+  rows.el, none, h("div", { className: "bar picked", hidden: !all.length }, h("button", { onclick: () => tick(visible(), true) }, "Select all"), h("button", { onclick: () => { F.picked.clear(); tick([], false); } }, "Select none"), note, into, from, out, move));
   draw(at); say();
 }
 /** lists: what to put in it right away. */
@@ -53,7 +54,7 @@ function newFolder(name = "", lists = []) {
 }
 /** Choose which lists go in the folder, those without one first. */
 function addLists(folder) {
-  const all = byFolder(S.lists).flatMap(([f, some]) => some.map((l) => [l, f])).filter(([, f]) => f !== folder).sort(([, a], [, b]) => !!a - !!b), picked = new Set(), box = h("div", { className: "choices" });
+  const all = byFolder(everyList()).flatMap(([f, some]) => some.map((l) => [l, f])).filter(([, f]) => f !== folder).sort(([, a], [, b]) => !!a - !!b), picked = new Set(), box = h("div", { className: "choices" });
   const go = h("button", { className: "primary", disabled: true }, "Add"), say = () => { go.disabled = !picked.size; go.textContent = picked.size ? `Add ${plural(picked.size, "list")}` : "Add"; };
   const shown = () => all.filter(([l]) => (" " + fold(l.title)).includes(" " + fold(find.value)));
   const draw = () => { const some = shown(); box.replaceChildren(...(some.length ? some.map(([l, f]) => h("label", { className: "check" }, h("input", { type: "checkbox", checked: picked.has(l), onchange: (e) => { e.target.checked ? picked.add(l) : picked.delete(l); say(); } }), h("span", {}, l.title, h("span", { className: "soft" }, ` ${f ? `in 📁 ${f}` : whatIs(l)}`)))) : [h("p", { className: "soft" }, all.length ? "No list with that name." : "There are no other lists.")])); };

@@ -60,7 +60,7 @@ async function showRanking() {
 /** Titles that only one list has, the ones it puts highest first. */
 const oddOnes = (d) => d.titles.filter((t) => t.places.length === 1).sort((a, b) => (a.places[0][1] || 9999) - (b.places[0][1] || 9999) || (b.rating || 0) - (a.rating || 0) || a.place - b.place);
 /** The kept lists that belong to a folder: those in it, and those that the playlists in it were made from. */
-const listsIn = (folder) => { const there = (byFolder(S.lists).find(([f]) => f === folder) || [, []])[1]; const ids = new Set(there.filter((l) => chartsOf(l).length < 3).map(listId)); return S.charts.filter((c) => c.folder === folder || c.lists.some((x) => ids.has(listId(x)))); };
+const listsIn = (folder) => { const there = (byFolder(everyList()).find(([f]) => f === folder) || [, []])[1]; const ids = new Set(there.filter((l) => chartsOf(l).length < 3).map(listId)); return S.charts.filter((c) => c.folder === folder || c.lists.some((x) => ids.has(listId(x)))); };
 const openRanking = (folder = null, tab = "all") => { Object.assign(R, { folder, tab, at: 0, q: "" }); return showRanking(); };
 /** What is counted, all lists or one folder. This is the first choice on the page. */
 function scope() {

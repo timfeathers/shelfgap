@@ -557,3 +557,69 @@ def test_a_new_short_name_renames_the_playlists(c, lib):
     assert got["undo"] == 0 and got["code"] is None
     c.call("POST", "/api/folders/undo", ask, 400)
     c.call("POST", "/api/charts/drop", {"charts": ids})
+
+
+def test_out_of_plex_and_back(c, lib):
+    section, keys = lib["movie_section"], [m["key"] for m in lib["movies"][:4]]
+    want = [keys[2], keys[0], keys[3], keys[1]]
+    col = {"kind": "collection", "key": c.make(kind="collection", title="t-rest", section=section, items=want, keep_order=True, summary="Good ones")["key"]}
+    chart = c.call("POST", "/api/charts", {"name": "t-src", "folder": "t-src folder", "rows": [{"title": "Lost River"}], "list": {"kind": "playlist", "key": 1}})["id"]
+    c.call("POST", "/api/charts/use", {**col, "charts": [chart], "on": True})
+    c.call("POST", "/api/saved/collection/%d" % col["key"], {"rows": [{"title": "Lost River", "year": 2014}]})
+    c.call("POST", "/api/folders/place", {"lists": [col], "folder": "t-mine"})
+    c.call("POST", f"/api/lists/collection/{col['key']}/pin", {"pinned": True})
+    now = c.call("POST", f"/api/lists/collection/{col['key']}/rest", {})["list"]
+    lists = c.call("GET", "/api/lists")
+    assert now["key"] < 0 and now["count"] == 4 and not [x for x in lists["lists"] if x["title"] == "t-rest"]
+    assert [x["title"] for x in lists["resting"]] == ["t-rest"]
+    charts = c.call("GET", "/api/charts")
+    assert charts["placed"][f"collection/{now['key']}"] == "t-mine" and f"collection/{col['key']}" not in charts["placed"]
+    assert {"kind": "collection", "key": now["key"]} in next(x for x in charts["charts"] if x["id"] == chart)["lists"]
+    url = f"/api/resting/{-now['key']}"
+    assert [i["key"] for i in c.call("GET", url)["items"]] == want
+    # Another one took its name meanwhile, so it needs a new one.
+    c.make(kind="collection", title="t-rest", section=section, items=[])
+    c.call("POST", url + "/back", {}, 400)
+    c.call("PATCH", url, {"title": "t-rest 2", "summary": "Good ones"})
+    # Deleting it and bringing it back keeps it out of Plex.
+    undo = c.call("DELETE", url)["undo"]
+    assert c.call("GET", "/api/lists")["resting"] == []
+    now = c.call("POST", f"/api/trash/{undo}/restore", {})
+    assert now["key"] < 0
+    back = c.call("POST", f"/api/resting/{-now['key']}/back", {})
+    new = back["list"]["key"]
+    assert back["whole"] and back["missing"] == 0 and back["list"]["pinned"] and back["list"]["summary"] == "Good ones"
+    assert c.keys("collection", new) == want
+    charts = c.call("GET", "/api/charts")
+    assert charts["placed"][f"collection/{new}"] == "t-mine" and c.call("GET", f"/api/saved/collection/{new}")["todo"]
+    assert c.call("GET", "/api/lists")["resting"] == []
+    c.call("POST", url + "/back", {}, 400)
+    c.call("DELETE", f"/api/lists/collection/{new}")
+    c.call("POST", "/api/charts/drop", {"charts": [chart]})
+
+
+def test_a_resting_playlist_keeps_its_recipe_and_poster(app, c, lib):
+    import base64
+    import struct
+    import zlib
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))  # noqa: E731
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 60, 90, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress((b"\0" + b"\xd0\x20\x40" * 60) * 90)) + chunk(b"IEND", b"")
+    from shelfgap.plex import Plex
+    plex = Plex(URL, "", "test")
+    for kind, more in (("playlist", {}), ("collection", {"section": lib["movie_section"]})):
+        keys = [m["key"] for m in lib["movies"][:3]]
+        key = c.make(kind=kind, title="t-poster", items=keys, **more)["key"]
+        plex.picture(f"/library/metadata/{key}/posters", base64.b64encode(png).decode())
+        assert plex.looks(kind, key)["pictures"]["thumb"]
+        if kind == "playlist":
+            number = c.call("POST", "/api/recipes", {"name": "t-r", "mix": {"movies": 1}, "list": key})["recipes"][-1]["id"]
+        now = c.call("POST", f"/api/lists/{kind}/{key}/rest", {})["list"]
+        recipe = lambda: next(r for r in c.call("GET", "/api/recipes")["recipes"] if r["id"] == number)  # noqa: E731
+        assert recipe()["list"] == (now["key"] if kind == "playlist" else new)
+        back = c.call("POST", f"/api/resting/{-now['key']}/back", {})
+        assert back["whole"] and c.keys(kind, back["list"]["key"]) == keys or kind == "collection"
+        assert plex.looks(kind, back["list"]["key"])["pictures"]["thumb"]
+        new = back["list"]["key"] if kind == "playlist" else new
+        assert recipe()["list"] == new
+        c.call("DELETE", f"/api/lists/{kind}/{back['list']['key']}")
+    c.call("DELETE", f"/api/recipes/{number}")

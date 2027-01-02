@@ -62,15 +62,15 @@ function showKept(at = 0) {
       h("button", { onclick: () => editChart(x, () => showKept(rows.at)) }, "Edit"));
   }, { plain: true });
   const chosen = () => S.charts.filter((c) => K.picked.has(c.id)), note = h("span", { className: "grow soft" });
-  const make = h("button", { className: "primary", onclick: () => makePlaylists(chosen()) }, "Make playlists in Plex"), move = h("button", { onclick: () => moveTo(chosen()) }, "Move to folder"), more = h("button", { onclick: () => moreFor(chosen()) }, "More");
-  const say = () => { const n = K.picked.size; note.textContent = n ? `${plural(n, "list")} chosen` : "Tick the lists you want to do something with."; make.disabled = move.disabled = more.disabled = !n; make.textContent = n === 1 ? "Make a playlist in Plex" : n ? `Make ${n.toLocaleString()} playlists in Plex` : "Make playlists in Plex"; };
+  const make = h("button", { className: "primary", onclick: () => makePlaylists(chosen()) }, "Put in Plex"), move = h("button", { onclick: () => moveTo(chosen()) }, "Move to folder"), more = h("button", { onclick: () => moreFor(chosen()) }, "More"), from = h("button", { title: "Shelfgap keeps the lists, so you can put them back later", onclick: () => attempt(() => setInPlex(uniqueLists(chosen().flatMap(inPlex)), false)) }, "Take out of Plex");
+  const say = () => { const n = K.picked.size; note.textContent = n ? `${plural(n, "list")} chosen` : "Tick the lists you want to do something with."; make.disabled = move.disabled = more.disabled = !n; const there = chosen().filter((c) => inPlex(c).length).length; from.hidden = !there; make.hidden = n > 0 && there === n; make.textContent = n - there > 1 ? `Put ${(n - there).toLocaleString()} in Plex` : "Put in Plex"; };
   const none = h("div", { className: "empty", hidden: true }, h("p", {}, "Nothing fits what you chose above."));
   const redraw = (n = 0) => { const data = visible(); rows.el.hidden = !data.length; none.hidden = data.length > 0; rows.set(data, n); };
   $("main").replaceChildren(importTabs("sources"), ...(S.charts.length ? [
     h("div", { className: "bar" }, !top && h("button", { onclick: () => { Object.assign(K, { folder: null, q: "" }); showKept(); } }, "‹ All folders"), h("h1", { className: "wide" }, top ? plural(S.charts.length, "kept list") : `📁 ${K.folder}`), !top && K.folder && h("button", { onclick: () => openRanking(K.folder) }, "Most listed"), !top && K.folder && h("button", { onclick: () => editFolder(K.folder) }, "Edit folder"),
       h("input", { type: "search", value: K.q, placeholder: "Find a list", "aria-label": "Find a list", oninput: (e) => { K.q = e.target.value; redraw(); } }),
       h("select", { "aria-label": "Which lists", onchange: (e) => { K.show = e.target.value; redraw(); } }, [["", "All lists"], ["plex", "In Plex"], ["not", "Not in Plex"]].map(([v, t]) => h("option", { value: v, selected: K.show === v }, t)))),
-    top && h("div", { className: "bar tools" }, why("kept", "Why keep lists here?")), rows.el, none, h("div", { className: "bar picked" }, h("button", { onclick: () => tick(under(visible()), true) }, "Select all"), h("button", { onclick: () => { K.picked.clear(); tick([], false); } }, "Select none"), note, move, more, make)]
+    top && h("div", { className: "bar tools" }, why("kept", "Why keep lists here?")), rows.el, none, h("div", { className: "bar picked" }, h("button", { onclick: () => tick(under(visible()), true) }, "Select all"), h("button", { onclick: () => { K.picked.clear(); tick([], false); } }, "Select none"), note, move, more, from, make)]
     : [h("div", { className: "empty" }, h("h1", {}, "No lists yet"), h("p", {}, "Every list you import is kept here as it was published. You can sort them into folders, make playlists of the ones you like, or see which titles are on the most of them."))]));
   if (S.charts.length) { redraw(at); say(); }
 }
@@ -90,24 +90,20 @@ function moveTo(list) {
   });
 }
 function moreFor(list) {
-  const there = list.filter((c) => inPlex(c).length), counted = list.filter((c) => !R.off.has(c.id)), ids = list.map((c) => c.id);
+  const counted = list.filter((c) => !R.off.has(c.id)), ids = list.map((c) => c.id);
   const count = (on) => { for (const id of ids) on ? R.off.delete(id) : R.off.add(id); saveOff(); closeDialog(); showKept(); };
   dialog(h("div", { className: "stack" }, h("h2", {}, list.length === 1 ? list[0].name : plural(list.length, "list")),
     counted.length > 0 && h("button", { onclick: () => count(false) }, "Leave out of Most listed"), counted.length < list.length && h("button", { onclick: () => count(true) }, "Count in Most listed"),
-    there.length > 0 && h("button", { onclick: () => takeOut(there) }, `Take ${there.length === 1 ? "its playlist" : `${there.length.toLocaleString()} of them`} out of Plex`),
     h("button", { className: "danger", onclick: async () => {
       if (!(await ask(`Delete ${list.length === 1 ? list[0].name : plural(list.length, "list")} from Shelfgap?`, "Playlists and collections made from them stay in Plex. To get a list back you have to import it again.", "Delete", true))) return;
       await attempt(async () => { await api("/api/charts/drop", "POST", { charts: ids }); K.picked.clear(); await reloadKept(); toast(`Deleted ${plural(list.length, "list")}.`); });
     } }, "Delete from Shelfgap"), h("div", { className: "buttons" }, h("button", { onclick: closeDialog }, "Close"))));
 }
-async function takeOut(list) {
-  const lists = [...new Map(list.flatMap(inPlex).map((l) => [`${l.kind}/${l.key}`, l])).values()], what = plural(lists.length, "playlist or collection", "playlists and collections");
-  if (!(await ask(`Take ${what} out of Plex?`, `${names(lists.map((l) => l.title), 5)}. The lists stay here in Shelfgap, and the playlists go to Recently deleted, so you can bring them back.`, "Take out of Plex", true))) return;
-  let n = 0;
-  await attempt(async () => { for (const l of lists) { await api(path(l), "DELETE", undefined, `Taking ${(n + 1).toLocaleString()} of ${lists.length.toLocaleString()} out of Plex…`); n++; } });
-  await reloadKept(); if (n) toast(`Took ${n.toLocaleString()} out of Plex.`);
-}
-function makePlaylists(list) {
+const uniqueLists = (lists) => [...new Map(lists.map((l) => [listId(l), l])).values()];
+async function makePlaylists(list) {
+  // The ones that were in Plex before go back as they were. New ones need a name.
+  const back = uniqueLists(list.filter((c) => !inPlex(c).length).flatMap(awayOf));
+  if (back.length) { await attempt(() => setInPlex(back, true)); list = list.filter((c) => !awayOf(c).length && !back.some((l) => c.lists.some((x) => same(x, l)))).filter((c) => !inPlex(c).length); if (!list.length) return; }
   const old = list.filter((c) => inPlex(c).length), empty = list.filter((c) => !c.have && !old.includes(c)), todo = list.filter((c) => c.have && !old.includes(c));
   if (!todo.length) return void toast(old.length ? "These are in Plex already." : "You have none of these titles yet.");
   const folder = todo.every((c) => c.folder === todo[0].folder) ? todo[0].folder : "", coded = todo.filter((c) => S.folders[c.folder]?.code != null);
@@ -115,7 +111,7 @@ function makePlaylists(list) {
   const example = h("p", { className: "soft", style: "margin:0" }), show = () => { example.textContent = `In Plex: ${names(todo.map((c) => `“${title(c)}”`), 3)}`; };
   input.addEventListener("input", show); show();
   const skipped = [old.length && `${plural(old.length, "list is", "lists are")} in Plex already`, empty.length && `you have none of the titles on ${plural(empty.length, "list")}`].filter(Boolean).join(", and ");
-  askLine(todo.length === 1 ? "Make a playlist in Plex" : `Make ${plural(todo.length, "playlist")} in Plex`,  folder ? `Short name for ${folder}, in front of each. Plex often shows only the start of a name.` : "In front of each name, if you like. Plex sorts by name, so these stay together.", input, todo.length === 1 ? "Make it" : "Make them", async () => {
+  askLine(todo.length === 1 ? `Put ${todo[0].name} in Plex as a playlist` : `Put ${todo.length.toLocaleString()} lists in Plex as playlists`,  folder ? `Short name for ${folder}, in front of each. Plex often shows only the start of a name.` : "In front of each name, if you like. Plex sorts by name, so these stay together.", input, "Put in Plex", async () => {
     const made = new Map(todo.map((c) => [c, title(c)]));
     if (folder && !coded.length) await api("/api/folders/code", "POST", { folder, code: input.value });
     closeDialog();
@@ -147,7 +143,7 @@ async function openKept(id) {
     c.rows.forEach((r, n) => { r.n = n; });
     const full = { ...at, ...c, have, count: c.rows.length };
     $("main").replaceChildren(importTabs("sources"), h("div", { className: "bar" }, h("button", { onclick: () => showKept(K.at) }, `‹ ${K.folder ?? "Kept lists"}`), h("div", { className: "info grow" }, h("h1", {}, c.name), h("p", { className: "soft" }, [`You have ${have.toLocaleString()} of ${c.rows.length.toLocaleString()}`, plex.length && `in Plex as ${names(plex.map((l) => l.title), 2)}`].filter(Boolean).join(" · "), c.link && " · ", c.link && h("a", { href: c.link, target: "_blank", rel: "noopener noreferrer" }, "Open its page"))),
-      h("button", { onclick: () => editChart(full, () => openKept(id)) }, "Edit"), plex.length ? h("button", { className: "primary", onclick: () => openList(plex[0]) }, "Open in your lists") : h("button", { className: "primary", disabled: !have, onclick: () => makePlaylists([full]) }, "Make a playlist in Plex"), viewBar(() => rows)), rows.el);
+      h("button", { onclick: () => editChart(full, () => openKept(id)) }, "Edit"), plex.length ? h("button", { className: "primary", onclick: () => openList(plex[0]) }, "Open in your lists") : h("button", { className: "primary", disabled: !have && !awayOf(c).length, onclick: () => makePlaylists([full]) }, "Put in Plex"), plex.length > 0 && plexButton(plex[0]), viewBar(() => rows)), rows.el);
     rows.set(c.rows, 0);
   });
 }

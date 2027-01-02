@@ -1,5 +1,11 @@
 # Changes
 
+## 1.17.0
+
+- **Put in Plex** and **Take out of Plex** on every playlist and collection. Shelfgap keeps the ones you take out, with their titles, order, folder and poster, and puts them back as they were.
+- Every list shows whether it is in Plex. On a folder's page you can move many in or out at once.
+- Kept lists use the same two buttons, and the list stays in its folder in the side panel when you take it out.
+
 ## 1.16.0
 
 - **Drag and drop:** drag playlists and collections onto a folder in the side panel, or onto **Main list (no folder)** to take them out. Ctrl or Shift and a click choose several. **Undo** moves them back.
